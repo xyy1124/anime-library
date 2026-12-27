@@ -1,0 +1,24 @@
+# 本地运行数据与个人配置（绝不提交）
+/data/
+/covers/
+/app/
+/android-release/
+/.context/
+/screenshots/
+/dist/
+
+# 本地构建凭据
+/flutter/config/s3_build.json
+
+# 构建产物与临时文件
+/flutter/build/
+/flutter/.dart_tool/
+/flutter/.idea/
+/flutter/.flutter-plugins-dependencies
+/flutter/android/.gradle/
+/flutter/android/local.properties
+/flutter/windows/flutter/ephemeral/
+*.log
+*.zip
+.DS_Store
+Thumbs.db
