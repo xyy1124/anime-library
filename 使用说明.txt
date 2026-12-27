@@ -3,9 +3,8 @@
 1. 启动
    - 双击桌面「番剧库」快捷方式，或本文件夹里的 app\番剧库.exe。
    - 也可以双击「启动番剧库.bat / 启动番剧库.vbs」。
-   - 不再需要 Node.js、浏览器窗口或后台本地服务。
 
-2. 数据位置（与旧版无缝沿用）
+2. 数据位置
    - data/：设置、扫描缓存 library.json、Bangumi 元数据 meta.json、观看进度 progress.json、
      AI 配置/缓存/用量、收藏同步、备份、弹幕缓存 danmaku/、着色器缓存 shaders/ 等。
    - covers/：封面缓存。
@@ -56,8 +55,8 @@
      * 设置页「内嵌播放器与画质」可切换回外接 mpv-lazy（原外接播放方式完整保留）。
 
 4. 安卓手机端（WebDAV）
-   - 安装 GitHub Releases 中的 anime-library-android-arm64-2.0.0.apk（Android 7.0+，仅 arm64-v8a
-     64 位 ARM 手机，约 28MB；已做包体优化：单 ABI、压缩 APK 内原生库、常用中日文字体子集）。
+   - 安装 GitHub Releases 中的 anime-library-android-arm64-2.0.0.apk（Android 7.0+，仅支持
+     64 位 ARM 手机，约 28MB）。
    - 手机端不挂载本地目录，直接用 WebDAV 访问电脑或 OpenList 上的媒体文件。
    - 进入「设置 → WebDAV 媒体源」管理连接（需要 WebDAV 服务支持 PROPFIND 与 HTTP Range）：
      * 「添加连接」打开「编辑连接」表单：协议（目前为 WebDAV）、名称、主机/IP 地址、端口、路径、
@@ -154,28 +153,21 @@
 
 5. 多端同步（S3）
    - 电脑端与手机端共用同一个 S3 存储桶与密钥，所有同步文件只放在前缀 anime-library/ 下，
-     不会影响存储桶里的其它资料（例如思源笔记）。
+     不会影响存储桶里的其它数据。
    - 电脑端：在设置页「多端同步（S3）」填写自己的 S3 配置（Endpoint、Region、Bucket、Access Key、
      Secret Key、前缀，默认 anime-library），保存后写入 data\sync.json；可「测试连接」「保存配置」
      「立即同步」。启动后约 3 秒、每 90 秒以及观看进度变化 8 秒后自动同步（电脑端启动时后台任务
      较多，首次同步可能晚几十秒，属正常）。电脑端首次同步会一次性上传文库/元数据与全部封面
      （约 100MB），之后只上传有变化的文件。
-   - 手机端：在手机「设置 → 多端同步（S3）」填写与电脑端相同的 S3 配置。公开版 APK 不包含任何
-     S3 凭据，需要自行填写；首次同步会把电脑端的文库、元数据与封面拉到手机；手机观看后进度会
-     合并回传。
+   - 手机端：在手机「设置 → 多端同步（S3）」填写与电脑端相同的 S3 配置。首次同步会把电脑端的
+     文库、元数据与封面拉到手机；手机观看后进度会合并回传。
    - 同步内容：library.json、meta.json、groups.json、bangumi-collections.json、covers/*、
      covers-manifest.json（封面清单），以及两端合并的 progress.json 与 durations.json
      （进度按时间戳取新、done 粘滞、plays 取最大）。
    - 省流量：仍保持每 90 秒实时同步，但未变化时手机端只对元数据做 HEAD（ETag 与本地 MD5 比对），
      不再每轮重复下载数 MB 的文库；封面通过 covers-manifest.json（文件名→大小）的 ETag 比对，
-     仅在清单变化时下载新增/变化封面，电脑端也不再每轮 LIST 全部封面。旧版电脑端尚无清单时
-     自动回退为原来的 LIST 流程。
+     仅在清单变化时下载新增/变化封面，电脑端也不再每轮 LIST 全部封面。
    - 手机端扫描结果保护：手机端在 data 目录维护 sync-state.json 基线；远端 ETag 自上次同步未变而
      本地文库/元数据已变化（例如手机刚用 WebDAV 扫描过）时保留本地结果，直到电脑端更新并上传远端
      后才拉取覆盖。
-   - 安全提示：data\sync.json 与本地构建用的 flutter\config\s3_build.json 含密钥，仅保存在本机，
-     不要发给别人、不要上传或提交到代码仓库（已加入 .gitignore）。
-
-6. 旧版说明
-   - 原浏览器/Node 版本（public/、desktop/、runtime/、tests/、旧 番剧库.exe、浏览器配置缓存等）
-     已清理；legacy-node/ 仅保留对照测试用的旧版纯逻辑 JS，不参与运行。
+   - 安全提示：data\sync.json 含 S3 密钥，仅保存在本机，请不要发给别人。
