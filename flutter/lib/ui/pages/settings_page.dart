@@ -91,13 +91,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final TextEditingController _mpv = TextEditingController();
   final TextEditingController _proxy = TextEditingController();
   final TextEditingController _token = TextEditingController();
+  final TextEditingController _dandanAccount = TextEditingController();
+  final TextEditingController _dandanPassword = TextEditingController();
   bool _reusePlayer = true;
   bool _autoNext = true;
   bool _danmakuPrefetch = true;
   bool _autoSync = true;
   bool _clearToken = false;
+  bool _clearDandan = false;
+  bool _testingDandan = false;
   bool _mpvOk = false;
   bool _tokenConfigured = false;
+  bool _dandanConfigured = false;
   String _appDir = '';
   List<_RootDraft> _roots = [];
 
@@ -120,6 +125,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _mpv.dispose();
     _proxy.dispose();
     _token.dispose();
+    _dandanAccount.dispose();
+    _dandanPassword.dispose();
     for (final r in _roots) {
       r.dispose();
     }
@@ -140,6 +147,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _tokenConfigured = view['tokenConfigured'] == true;
     _token.text = '';
     _clearToken = false;
+    _dandanConfigured = view['dandanConfigured'] == true;
+    _dandanAccount.text = '${view['dandanAccount'] ?? ''}';
+    _dandanPassword.text = '';
+    _clearDandan = false;
     _appDir = '${view['appDir'] ?? ''}';
     final rootsRaw = view['roots'] is List ? view['roots'] as List : const [];
     _roots = [
@@ -229,6 +240,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       'proxy': _proxy.text,
       'bangumiToken': _clearToken ? '' : _token.text,
       'clearToken': _clearToken,
+      'dandanAccount': _clearDandan ? '' : _dandanAccount.text,
+      'dandanPassword': _clearDandan ? '' : _dandanPassword.text,
+      'clearDandan': _clearDandan,
       'autoSync': _autoSync,
       'reusePlayer': _reusePlayer,
       'autoNext': _autoNext,
@@ -238,6 +252,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final service = ref.read(settingsServiceProvider);
       final result = service.save(input);
       ref.read(backendProvider).onSettingsSaved();
+      ref.invalidate(danmakuServiceProvider);
       await ref.read(libraryRepositoryProvider).onSettingsSaved();
       final view = service.view();
       if (!mounted) return;
@@ -659,7 +674,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               const SizedBox(height: 18),
               _ToggleRow(
                 title: '启用内嵌弹幕',
-                desc: '内嵌播放时自动按番名匹配弹弹play 兼容弹幕并缓存到 data/danmaku/；失败时静默降级。',
+                desc: '内嵌播放时自动按番名匹配弹幕（配置弹弹play账号后优先走账号源，否则主接口与 5dm / Animeko 直连兜底）并缓存到 data/danmaku/；失败时静默降级。',
                 value: prefs.danmakuEnabled,
                 onChanged: (v) => prefsNotifier.setDanmakuEnabled(v),
               ),
@@ -853,67 +868,173 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  Future<void> _testDandanLogin() async {
+    if (_testingDandan) return;
+    final account = _dandanAccount.text.trim();
+    final password = _dandanPassword.text;
+    if (account.isEmpty || password.trim().isEmpty) {
+      ref.read(toastProvider.notifier).show('请先填写弹弹play 账号和密码');
+      return;
+    }
+    setState(() => _testingDandan = true);
+    try {
+      await ref
+          .read(danmakuServiceProvider)
+          .verifyDandanLogin(account: account, password: password);
+      if (!mounted) return;
+      ref.read(toastProvider.notifier).show('弹弹play 登录成功');
+    } catch (e) {
+      if (!mounted) return;
+      ref.read(toastProvider.notifier).show('弹弹play 登录失败：$e');
+    } finally {
+      if (mounted) setState(() => _testingDandan = false);
+    }
+  }
+
   Widget _buildNetworkSection(BuildContext context) {
     final archive = context.archive;
     final texts = context.texts;
-    return _SectionCard(
-      icon: Symbols.cloud_sync_rounded,
-      title: 'Bangumi 与网络',
-      subtitle: '输入框留空会保留已保存的令牌。',
-      trailing: ArchivePill(
-        _tokenConfigured ? '令牌已保存' : '未配置',
-        color: _tokenConfigured ? archive.ok : ArchiveColors.textDim,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Bangumi 访问令牌', style: texts.labelLarge),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _token,
-            obscureText: true,
-            enabled: !_clearToken,
-            decoration: InputDecoration(
-              hintText: _tokenConfigured ? '已保存令牌，留空不修改' : '可选：填写 Bangumi 访问令牌',
-            ),
-            style: const TextStyle(fontSize: 13.5),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SectionCard(
+          icon: Symbols.cloud_sync_rounded,
+          title: 'Bangumi 与网络',
+          subtitle: '输入框留空会保留已保存的令牌与弹弹play密码。',
+          trailing: ArchivePill(
+            _tokenConfigured ? '令牌已保存' : '未配置',
+            color: _tokenConfigured ? archive.ok : ArchiveColors.textDim,
           ),
-          const SizedBox(height: 12),
-          _ToggleRow(
-            title: '移除已保存的令牌',
-            desc: _tokenConfigured ? '开启后保存设置将删除文件里保存的令牌。' : '当前没有保存令牌。',
-            value: _clearToken,
-            onChanged: _tokenConfigured
-                ? (v) => setState(() {
-                    _clearToken = v;
-                    if (v) _token.clear();
-                  })
-                : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Bangumi 访问令牌', style: texts.labelLarge),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _token,
+                obscureText: true,
+                enabled: !_clearToken,
+                decoration: InputDecoration(
+                  hintText: _tokenConfigured
+                      ? '已保存令牌，留空不修改'
+                      : '可选：填写 Bangumi 访问令牌',
+                ),
+                style: const TextStyle(fontSize: 13.5),
+              ),
+              const SizedBox(height: 12),
+              _ToggleRow(
+                title: '移除已保存的令牌',
+                desc: _tokenConfigured ? '开启后保存设置将删除文件里保存的令牌。' : '当前没有保存令牌。',
+                value: _clearToken,
+                onChanged: _tokenConfigured
+                    ? (v) => setState(() {
+                        _clearToken = v;
+                        if (v) _token.clear();
+                      })
+                    : null,
+              ),
+              const SizedBox(height: 14),
+              _ToggleRow(
+                title: '自动同步观看状态',
+                desc: '观看进度变化后约 20 秒自动推送到 Bangumi（仅同步已收藏条目，不自动新增）。',
+                value: _autoSync,
+                onChanged: (v) => setState(() => _autoSync = v),
+              ),
+              const SizedBox(height: 16),
+              Text('本机代理（可留空）', style: texts.labelLarge),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _proxy,
+                decoration: const InputDecoration(
+                  hintText: 'http://127.0.0.1:7890',
+                ),
+                style: const TextStyle(fontSize: 13.5),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '访问 Bangumi 时优先使用本机代理；代理不可用时会自动回退到直连镜像。',
+                style: texts.bodySmall,
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
-          _ToggleRow(
-            title: '自动同步观看状态',
-            desc: '观看进度变化后约 20 秒自动推送到 Bangumi（仅同步已收藏条目，不自动新增）。',
-            value: _autoSync,
-            onChanged: (v) => setState(() => _autoSync = v),
+        ),
+        const SizedBox(height: 16),
+        _SectionCard(
+          icon: Symbols.forum_rounded,
+          title: '弹弹play 账号（可选）',
+          subtitle: '配置后优先获取完整弹弹play弹幕；失败时自动回退到主接口与 5dm / Animeko。',
+          trailing: ArchivePill(
+            _dandanConfigured ? '账号已保存' : '可选',
+            color: _dandanConfigured ? archive.ok : ArchiveColors.textDim,
           ),
-          const SizedBox(height: 16),
-          Text('本机代理（可留空）', style: texts.labelLarge),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _proxy,
-            decoration: const InputDecoration(
-              hintText: 'http://127.0.0.1:7890',
-            ),
-            style: const TextStyle(fontSize: 13.5),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('邮箱 / 用户名', style: texts.labelLarge),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _dandanAccount,
+                enabled: !_clearDandan,
+                decoration: InputDecoration(
+                  hintText: _dandanConfigured
+                      ? '已保存账号，留空不修改'
+                      : '弹弹play 普通账号（邮箱或用户名）',
+                ),
+                style: const TextStyle(fontSize: 13.5),
+              ),
+              const SizedBox(height: 12),
+              Text('密码', style: texts.labelLarge),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _dandanPassword,
+                obscureText: true,
+                enabled: !_clearDandan,
+                decoration: InputDecoration(
+                  hintText: _dandanConfigured ? '已保存密码，留空不修改' : '弹弹play 密码',
+                ),
+                style: const TextStyle(fontSize: 13.5),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  ArchiveButton(
+                    label: _testingDandan ? '正在测试…' : '测试登录',
+                    dense: true,
+                    icon: Symbols.login_rounded,
+                    onPressed: _testingDandan || _clearDandan
+                        ? null
+                        : _testDandanLogin,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '通过 NipaPlay 公共中转登录弹弹play；账号和密码只保存在本机 data/settings.json（设置备份会自动去除密码）。',
+                      style: texts.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _ToggleRow(
+                title: '移除已保存的弹弹play账号',
+                desc: _dandanConfigured
+                    ? '开启后保存设置将清除本机保存的弹弹play账号和密码。'
+                    : '当前没有保存弹弹play账号。',
+                value: _clearDandan,
+                onChanged: _dandanConfigured
+                    ? (v) => setState(() {
+                        _clearDandan = v;
+                        if (v) {
+                          _dandanAccount.clear();
+                          _dandanPassword.clear();
+                        }
+                      })
+                    : null,
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            '访问 Bangumi 时优先使用本机代理；代理不可用时会自动回退到直连镜像。',
-            style: texts.bodySmall,
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 

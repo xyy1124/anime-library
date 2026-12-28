@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../../core/dandan_defaults.dart';
 import '../json_store.dart';
 import '../progress/progress.dart';
 import '../scanning/scanner.dart' show RootConfig;
@@ -32,7 +33,8 @@ class SettingsRoot {
   /// settings.json 里的其它未知字段（Spread 语义保留）。
   final Map<String, dynamic> extra;
 
-  RootConfig toRootConfig() => RootConfig(id: id, name: name, path: path, tag: tag);
+  RootConfig toRootConfig() =>
+      RootConfig(id: id, name: name, path: path, tag: tag);
 }
 
 /// `SettingsService.load()` 的结果（对应 config.js 的 CFG 相关字段）。
@@ -48,6 +50,8 @@ class AppSettings {
     required this.legacyDurations,
     required this.watchHistory,
     required this.bangumiToken,
+    required this.dandanAccount,
+    required this.dandanPassword,
     required this.proxy,
     required this.autoSync,
     required this.reusePlayer,
@@ -65,6 +69,8 @@ class AppSettings {
   final String legacyDurations;
   final String watchHistory;
   final String bangumiToken;
+  final String dandanAccount;
+  final String dandanPassword;
   final String proxy;
   final bool autoSync;
   final bool reusePlayer;
@@ -133,14 +139,20 @@ String _strTrim(Object? v) {
 /// （只改写 library/meta/progress/durations 里的 id 与路径），并把原文件备份到
 /// `data/backups/<ISO>`；任何一步失败都会恢复原文件。
 class SettingsService {
-  SettingsService(this.root, {this.environment, DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now {
+  SettingsService(
+    this.root, {
+    this.environment,
+    DateTime Function()? clock,
+    DandanDefaults? dandanDefaults,
+  }) : _clock = clock ?? DateTime.now,
+       _dandanDefaults = dandanDefaults ?? DandanDefaults.fromEnvironment {
     _raw = _readRaw();
   }
 
   final String root;
   final Map<String, String>? environment;
   final DateTime Function() _clock;
+  final DandanDefaults _dandanDefaults;
 
   Map<String, dynamic> _raw = <String, dynamic>{};
 
@@ -155,11 +167,41 @@ class SettingsService {
 
   Map<String, dynamic> _readRaw() {
     final value = readJsonFile(settingsFile, null);
-    return value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
+    return value is Map
+        ? Map<String, dynamic>.from(value)
+        : <String, dynamic>{};
   }
 
   /// settings.json 当前内容（最近一次加载/保存后的内存副本）。
   Map<String, dynamic> get raw => Map<String, dynamic>.from(_raw);
+
+  /// 生效的弹弹play账号：环境变量 > settings.json（存在即视为用户已决定，
+  /// 空值代表清除） > 个人配置版编译期默认值。
+  ({String account, String password}) _effectiveDandan() {
+    final envAccount = _env['DANDANPLAY_ACCOUNT'];
+    final envPassword = _env['DANDANPLAY_PASSWORD'];
+    if (jtruthy(envAccount) || jtruthy(envPassword)) {
+      return (
+        account: jtruthy(envAccount) ? envAccount!.trim() : '',
+        password: jtruthy(envPassword) ? envPassword! : '',
+      );
+    }
+    if (_raw.containsKey('dandanAccount') ||
+        _raw.containsKey('dandanPassword')) {
+      return (
+        account: _raw['dandanAccount'] is String
+            ? (_raw['dandanAccount'] as String).trim()
+            : '',
+        password: _raw['dandanPassword'] is String
+            ? _raw['dandanPassword'] as String
+            : '',
+      );
+    }
+    return (
+      account: _dandanDefaults.account.trim(),
+      password: _dandanDefaults.password,
+    );
+  }
 
   String resolvePath(String value) {
     if (value.isEmpty) return '';
@@ -198,10 +240,14 @@ class SettingsService {
         roots.add(
           SettingsRoot(
             id: id,
-            name: r['name'] is String ? r['name'] as String : jsString(r['name'] ?? ''),
+            name: r['name'] is String
+                ? r['name'] as String
+                : jsString(r['name'] ?? ''),
             path: resolved,
             rawPath: rawPath,
-            tag: r['tag'] is String ? r['tag'] as String : jsString(r['tag'] ?? ''),
+            tag: r['tag'] is String
+                ? r['tag'] as String
+                : jsString(r['tag'] ?? ''),
             extra: extra,
           ),
         );
@@ -215,12 +261,15 @@ class SettingsService {
         ? portRaw
         : (int.tryParse('$portRaw'.trim()) ?? 0);
     final proxy = raw.containsKey('proxy')
-        ? (raw['proxy'] is String ? raw['proxy'] as String : jsString(raw['proxy']))
+        ? (raw['proxy'] is String
+              ? raw['proxy'] as String
+              : jsString(raw['proxy']))
         : 'http://127.0.0.1:7890';
     final envToken = _env['BANGUMI_TOKEN'];
     final tokenRaw = jtruthy(envToken)
         ? envToken!
         : (raw['bangumiToken'] is String ? raw['bangumiToken'] as String : '');
+    final dandan = _effectiveDandan();
     return AppSettings(
       port: portNum is int ? portNum : portNum.toInt(),
       mpv: mpv,
@@ -238,12 +287,10 @@ class SettingsService {
         'script-data',
         'anime_library_durations.json',
       ),
-      watchHistory: p.join(
-        mpvConfig,
-        'script-data',
-        'watch_history.jsonl',
-      ),
+      watchHistory: p.join(mpvConfig, 'script-data', 'watch_history.jsonl'),
       bangumiToken: tokenRaw,
+      dandanAccount: dandan.account,
+      dandanPassword: dandan.password,
       proxy: proxy,
       autoSync: raw['autoSync'] != false,
       reusePlayer: raw['reusePlayer'] != false,
@@ -281,6 +328,9 @@ class SettingsService {
       'roots': rootsOut,
       'proxy': cfg.proxy,
       'tokenConfigured': cfg.bangumiToken.isNotEmpty,
+      'dandanAccount': cfg.dandanAccount,
+      'dandanConfigured':
+          cfg.dandanAccount.isNotEmpty && cfg.dandanPassword.isNotEmpty,
       'autoSync': cfg.autoSync,
       'reusePlayer': cfg.reusePlayer,
       'autoNext': cfg.autoNext,
@@ -318,7 +368,9 @@ class SettingsService {
       }
       names.add(name);
       paths.add(key);
-      final id = jtruthy(r['id']) ? jsString(r['id']) : sha1Hex(key).substring(0, 12);
+      final id = jtruthy(r['id'])
+          ? jsString(r['id'])
+          : sha1Hex(key).substring(0, 12);
       if (ids.contains(id)) throw SettingsException('目录标识重复');
       ids.add(id);
       final tagText = _strTrim(r['tag']);
@@ -361,6 +413,40 @@ class SettingsService {
         (input['bangumiToken'] as String).trim().isNotEmpty) {
       next['bangumiToken'] = (input['bangumiToken'] as String).trim();
     }
+    if (jtruthy(input['clearDandan'])) {
+      next['dandanAccount'] = '';
+      next['dandanPassword'] = '';
+    } else {
+      final existing = _effectiveDandan();
+      final savedAccount = existing.account;
+      final savedPassword = existing.password.trim();
+      final accountInput = input['dandanAccount'] is String
+          ? (input['dandanAccount'] as String).trim()
+          : '';
+      final passwordInput = input['dandanPassword'] is String
+          ? (input['dandanPassword'] as String).trim()
+          : '';
+      if (RegExp(r'[\r\n\u0000]').hasMatch('$accountInput$passwordInput')) {
+        throw SettingsException('弹弹play 账号和密码不能包含换行符');
+      }
+      if (accountInput.isEmpty && passwordInput.isNotEmpty) {
+        throw SettingsException('填写弹弹play 密码时也需要填写账号');
+      }
+      if (accountInput.isNotEmpty) {
+        if (accountInput != savedAccount || savedPassword.isEmpty) {
+          if (passwordInput.isEmpty) {
+            throw SettingsException('首次配置或更换弹弹play 账号时需要填写密码');
+          }
+          next['dandanAccount'] = accountInput;
+          next['dandanPassword'] = passwordInput;
+        } else if (passwordInput.isNotEmpty) {
+          // 账号来自编译期默认值或环境变量时，改密码也要显式落盘账号，
+          // 否则下次读取只会看到 dandanPassword 而丢掉默认账号。
+          next['dandanAccount'] = accountInput;
+          next['dandanPassword'] = passwordInput;
+        }
+      }
+    }
     return next;
   }
 
@@ -384,13 +470,23 @@ class SettingsService {
       }
       if (fresh == null) continue;
       final from = resolvePath(oldPathRaw);
-      final freshPathRaw = fresh['path'] is String ? fresh['path'] as String : '';
+      final freshPathRaw = fresh['path'] is String
+          ? fresh['path'] as String
+          : '';
       final to = resolvePath(freshPathRaw);
-      final oldName = old['name'] is String ? old['name'] as String : jsString(old['name'] ?? '');
-      final name = fresh['name'] is String ? fresh['name'] as String : jsString(fresh['name'] ?? '');
-      final tag = fresh['tag'] is String ? fresh['tag'] as String : jsString(fresh['tag'] ?? '');
+      final oldName = old['name'] is String
+          ? old['name'] as String
+          : jsString(old['name'] ?? '');
+      final name = fresh['name'] is String
+          ? fresh['name'] as String
+          : jsString(fresh['name'] ?? '');
+      final tag = fresh['tag'] is String
+          ? fresh['tag'] as String
+          : jsString(fresh['tag'] ?? '');
       if (from != to || oldName != name) {
-        mappings.add(_Mapping(from: from, to: to, oldName: oldName, name: name, tag: tag));
+        mappings.add(
+          _Mapping(from: from, to: to, oldName: oldName, name: name, tag: tag),
+        );
       }
     }
     if (mappings.isEmpty) return RelocateResult(files: const [], shows: 0);
@@ -408,7 +504,9 @@ class SettingsService {
       return value;
     }
 
-    final libJson = readJsonFile(libraryFile, <String, dynamic>{'shows': <dynamic>[]});
+    final libJson = readJsonFile(libraryFile, <String, dynamic>{
+      'shows': <dynamic>[],
+    });
     final ids = <String, String>{};
     var shows = 0;
     final libShows = libJson is Map && libJson['shows'] is List
@@ -479,10 +577,27 @@ class SettingsService {
     return RelocateResult(files: files, shows: shows);
   }
 
+  /// 备份文件不保留弹弹play密码；原文件格式不涉及该字段时保持字节不变。
+  List<int> _backupBytes(String file, List<int> bytes) {
+    if (file != settingsFile) return bytes;
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map) return bytes;
+      final password = decoded['dandanPassword'];
+      if (password is! String || password.isEmpty) return bytes;
+      final copy = Map<String, dynamic>.from(decoded);
+      copy['dandanPassword'] = '';
+      return utf8.encode(const JsonEncoder.withIndent('  ').convert(copy));
+    } catch (_) {
+      return bytes;
+    }
+  }
+
   void _writeJsonAtomic(String file, Object? value) {
     File(file).parent.createSync(recursive: true);
     final temp = '$file.tmp-$pid';
-    File(temp).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(value));
+    File(temp)
+        .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(value));
     File(temp).renameSync(file);
   }
 
@@ -502,7 +617,7 @@ class SettingsService {
       Directory(backup).createSync(recursive: true);
       for (final o in originals) {
         File(p.join(backup, p.basename(o.file)))
-            .writeAsBytesSync(o.bytes);
+            .writeAsBytesSync(_backupBytes(o.file, o.bytes));
       }
     }
     try {

@@ -308,7 +308,7 @@ class UiPrefs {
   final Anime4kMode anime4kMode;
   final Anime4kShaderKind anime4kShader;
 
-  /// 「跳 OP」按钮跳转到的片头结束秒数（5–600）。
+  /// 「跳 OP」按钮从当前位置向后跳过的时长秒数（5–600）。
   final int opSkipSeconds;
 
   /// 上次非静音的内嵌播放器音量（0–100），启动后自动恢复。

@@ -17,7 +17,10 @@ String w(String a, [String? b, String? c, String? d]) {
   return out;
 }
 
-Map<String, String> envFor(String home, {Map<String, String> extra = const {}}) => {
+Map<String, String> envFor(
+  String home, {
+  Map<String, String> extra = const {},
+}) => {
   'ANIME_LIBRARY_HOME': home,
   'BANGUMI_TOKEN': '',
   'ANIME_LIBRARY_PORT': '',
@@ -51,7 +54,8 @@ class PortableFixture {
   }
 
   Map<String, dynamic> readJson(String name) =>
-      jsonDecode(File(w(data, name)).readAsStringSync()) as Map<String, dynamic>;
+      jsonDecode(File(w(data, name)).readAsStringSync())
+          as Map<String, dynamic>;
 
   List<int> readBytes(String name) => File(w(data, name)).readAsBytesSync();
 
@@ -101,8 +105,7 @@ Map<String, dynamic> portablePayload(
 ) {
   final payload = Map<String, dynamic>.from(view);
   final roots = [
-    for (final r in view['roots'] as List)
-      Map<String, dynamic>.from(r as Map),
+    for (final r in view['roots'] as List) Map<String, dynamic>.from(r as Map),
   ];
   roots[0]['path'] = newRootPath;
   payload['roots'] = roots;
@@ -139,7 +142,10 @@ Map<String, dynamic> baseInput({
 void main() {
   late Directory tempBase;
 
-  setUp(() => tempBase = Directory.systemTemp.createTempSync('anime_settings_test_'));
+  setUp(
+    () =>
+        tempBase = Directory.systemTemp.createTempSync('anime_settings_test_'),
+  );
   tearDown(() {
     try {
       tempBase.deleteSync(recursive: true);
@@ -182,7 +188,10 @@ void main() {
         RegExp(r'^data[\\/]backups[\\/][^\\/]+$').hasMatch(saved.backup!),
         isTrue,
       );
-      expect(saved.backup!.startsWith('data${p.windows.separator}backups'), isTrue);
+      expect(
+        saved.backup!.startsWith('data${p.windows.separator}backups'),
+        isTrue,
+      );
 
       final lib = fx.readJson('library.json');
       final meta = fx.readJson('meta.json');
@@ -220,11 +229,13 @@ void main() {
       ]) {
         expect(File(w(backupDir, name)).existsSync(), isTrue, reason: name);
       }
-      final backupLib =
-          jsonDecode(File(w(backupDir, 'library.json')).readAsStringSync()) as Map;
+      final backupLib = jsonDecode(
+        File(w(backupDir, 'library.json')).readAsStringSync(),
+      ) as Map;
       expect((backupLib['shows'] as List)[0]['id'], fx.oldId);
-      final backupSettings =
-          jsonDecode(File(w(backupDir, 'settings.json')).readAsStringSync()) as Map;
+      final backupSettings = jsonDecode(
+        File(w(backupDir, 'settings.json')).readAsStringSync(),
+      ) as Map;
       expect(backupSettings['roots'][0]['path'], fx.oldRoot);
 
       // 重新读取：新路径已可用
@@ -269,9 +280,23 @@ void main() {
       final parent = p.windows.dirname(home);
       expect(cfg.progressFile, w(home, 'data', 'progress.json'));
       expect(cfg.durations, w(home, 'data', 'durations.json'));
-      expect(cfg.legacyProgressFile, w(parent, 'portable_config', 'script-data', 'anime_library_progress.json'));
-      expect(cfg.watchHistory, w(parent, 'portable_config', 'script-data', 'watch_history.jsonl'));
-      expect(cfg.watchLater, w(parent, 'portable_config', '_cache', 'watch_later'));
+      expect(
+        cfg.legacyProgressFile,
+        w(
+          parent,
+          'portable_config',
+          'script-data',
+          'anime_library_progress.json',
+        ),
+      );
+      expect(
+        cfg.watchHistory,
+        w(parent, 'portable_config', 'script-data', 'watch_history.jsonl'),
+      );
+      expect(
+        cfg.watchLater,
+        w(parent, 'portable_config', '_cache', 'watch_later'),
+      );
       expect(cfg.port, 8788);
       expect(cfg.proxy, '');
       expect(cfg.bangumiToken, 'test-private-token');
@@ -293,8 +318,19 @@ void main() {
       expect(svc.view()['setupNeeded'], isFalse);
       cfg = svc.load();
       expect(cfg.mpv, mpvFile);
-      expect(cfg.legacyProgressFile, w(mpvDir, 'portable_config', 'script-data', 'anime_library_progress.json'));
-      expect(cfg.watchLater, w(mpvDir, 'portable_config', '_cache', 'watch_later'));
+      expect(
+        cfg.legacyProgressFile,
+        w(
+          mpvDir,
+          'portable_config',
+          'script-data',
+          'anime_library_progress.json',
+        ),
+      );
+      expect(
+        cfg.watchLater,
+        w(mpvDir, 'portable_config', '_cache', 'watch_later'),
+      );
     });
   });
 
@@ -304,11 +340,23 @@ void main() {
       final svc = SettingsService(home, environment: envFor(home));
       expect(
         () => svc.validate(null),
-        throwsA(isA<SettingsException>().having((e) => e.message, 'msg', '请至少保留目录列表（可以为空）')),
+        throwsA(
+          isA<SettingsException>().having(
+            (e) => e.message,
+            'msg',
+            '请至少保留目录列表（可以为空）',
+          ),
+        ),
       );
       expect(
         () => svc.validate({'roots': 'x'}),
-        throwsA(isA<SettingsException>().having((e) => e.message, 'msg', '请至少保留目录列表（可以为空）')),
+        throwsA(
+          isA<SettingsException>().having(
+            (e) => e.message,
+            'msg',
+            '请至少保留目录列表（可以为空）',
+          ),
+        ),
       );
       expect(
         () => svc.validate({
@@ -316,7 +364,9 @@ void main() {
             for (var i = 0; i < 51; i++) {'name': 'n$i', 'path': 'p$i'},
           ],
         }),
-        throwsA(isA<SettingsException>().having((e) => e.message, 'msg', '目录数量超过 50')),
+        throwsA(
+          isA<SettingsException>().having((e) => e.message, 'msg', '目录数量超过 50'),
+        ),
       );
       for (final bad in [
         {'name': '', 'path': 'E:\\x'},
@@ -325,8 +375,16 @@ void main() {
         {'name': 'n', 'path': 'E:\\x\u0000y'},
       ]) {
         expect(
-          () => svc.validate({'roots': [bad]}),
-          throwsA(isA<SettingsException>().having((e) => e.message, 'msg', '每个目录都需要名称和有效路径')),
+          () => svc.validate({
+            'roots': [bad],
+          }),
+          throwsA(
+            isA<SettingsException>().having(
+              (e) => e.message,
+              'msg',
+              '每个目录都需要名称和有效路径',
+            ),
+          ),
           reason: '$bad',
         );
       }
@@ -337,7 +395,13 @@ void main() {
             {'name': '同名', 'path': 'E:\\b'},
           ],
         }),
-        throwsA(isA<SettingsException>().having((e) => e.message, 'msg', '目录名称和路径不能重复')),
+        throwsA(
+          isA<SettingsException>().having(
+            (e) => e.message,
+            'msg',
+            '目录名称和路径不能重复',
+          ),
+        ),
       );
       expect(
         () => svc.validate({
@@ -346,7 +410,13 @@ void main() {
             {'name': 'b', 'path': 'e:/data/media'},
           ],
         }),
-        throwsA(isA<SettingsException>().having((e) => e.message, 'msg', '目录名称和路径不能重复')),
+        throwsA(
+          isA<SettingsException>().having(
+            (e) => e.message,
+            'msg',
+            '目录名称和路径不能重复',
+          ),
+        ),
       );
       expect(
         () => svc.validate({
@@ -355,16 +425,32 @@ void main() {
             {'id': 'dup', 'name': 'b', 'path': 'E:\\b'},
           ],
         }),
-        throwsA(isA<SettingsException>().having((e) => e.message, 'msg', '目录标识重复')),
+        throwsA(
+          isA<SettingsException>().having((e) => e.message, 'msg', '目录标识重复'),
+        ),
       );
-      for (final badMpv in ['C:\\x\\vlc.exe', 'C:\\x\\mpv.exe.bak', 'mpv.exe\nextra']) {
+      for (final badMpv in [
+        'C:\\x\\vlc.exe',
+        'C:\\x\\mpv.exe.bak',
+        'mpv.exe\nextra',
+      ]) {
         expect(
           () => svc.validate(baseInput(mpv: badMpv)),
-          throwsA(isA<SettingsException>().having((e) => e.message, 'msg', '请选择 mpv.exe 或 mpv.com')),
+          throwsA(
+            isA<SettingsException>().having(
+              (e) => e.message,
+              'msg',
+              '请选择 mpv.exe 或 mpv.com',
+            ),
+          ),
           reason: badMpv,
         );
       }
-      for (final badProxy in ['ftp://127.0.0.1:7890', 'http://a b', '127.0.0.1:7890']) {
+      for (final badProxy in [
+        'ftp://127.0.0.1:7890',
+        'http://a b',
+        '127.0.0.1:7890',
+      ]) {
         expect(
           () => svc.validate(baseInput(proxy: badProxy)),
           throwsA(
@@ -378,18 +464,20 @@ void main() {
         );
       }
 
-      final resolved = svc.validate(baseInput(
-        roots: [
-          {'name': '  收藏  ', 'path': '  media\\a  ', 'tag': '  '},
-          {'name': 'B', 'path': 'E:\\b', 'tag': ' 季度 ', 'id': 'custom'},
-        ],
-        mpv: '  C:\\tools\\MPV.EXE  ',
-        proxy: ' https://proxy.local:8080 ',
-        autoSync: true,
-        reusePlayer: false,
-        autoNext: 1,
-        danmakuPrefetch: false,
-      ));
+      final resolved = svc.validate(
+        baseInput(
+          roots: [
+            {'name': '  收藏  ', 'path': '  media\\a  ', 'tag': '  '},
+            {'name': 'B', 'path': 'E:\\b', 'tag': ' 季度 ', 'id': 'custom'},
+          ],
+          mpv: '  C:\\tools\\MPV.EXE  ',
+          proxy: ' https://proxy.local:8080 ',
+          autoSync: true,
+          reusePlayer: false,
+          autoNext: 1,
+          danmakuPrefetch: false,
+        ),
+      );
       final roots = (resolved['roots'] as List).cast<Map>();
       expect(roots[0]['name'], '收藏');
       expect(roots[0]['path'], 'media\\a');
@@ -398,7 +486,12 @@ void main() {
         roots[0]['id'],
         sha1Hex(svc.resolvePath('media\\a').toLowerCase()).substring(0, 12),
       );
-      expect(roots[1], {'id': 'custom', 'name': 'B', 'path': 'E:\\b', 'tag': '季度'});
+      expect(roots[1], {
+        'id': 'custom',
+        'name': 'B',
+        'path': 'E:\\b',
+        'tag': '季度',
+      });
       expect(resolved['mpv'], 'C:\\tools\\MPV.EXE');
       expect(resolved['proxy'], 'https://proxy.local:8080');
       expect(resolved['version'], 1);
@@ -437,7 +530,11 @@ void main() {
       expect(stored['bangumiToken'], 'new-token');
 
       // clearToken 优先于 bangumiToken
-      stored = svc.validate({...base, 'bangumiToken': 'new-token', 'clearToken': true});
+      stored = svc.validate({
+        ...base,
+        'bangumiToken': 'new-token',
+        'clearToken': true,
+      });
       expect(stored['bangumiToken'], '');
 
       final saved = svc.save({...base, 'clearToken': true});
@@ -459,10 +556,10 @@ void main() {
 
       final svc = SettingsService(
         home,
-        environment: envFor(home, extra: {
-          'ANIME_LIBRARY_PORT': '9999',
-          'BANGUMI_TOKEN': 'env-token',
-        }),
+        environment: envFor(
+          home,
+          extra: {'ANIME_LIBRARY_PORT': '9999', 'BANGUMI_TOKEN': 'env-token'},
+        ),
       );
       final cfg = svc.load();
       expect(cfg.port, 9999);
@@ -503,7 +600,9 @@ void main() {
       expect(fx.readJson('meta.json')[fx.oldId]['bgmId'], 123456);
 
       // 根目录换成新 id：没有任何映射 → 数据文件不迁移
-      final fx2 = PortableFixture.create(Directory(w(p.windows.normalize(home), 'second')));
+      final fx2 = PortableFixture.create(
+        Directory(w(p.windows.normalize(home), 'second')),
+      );
       final svc2 = SettingsService(fx2.home, environment: envFor(fx2.home));
       final libBytesBefore = fx2.readBytes('library.json');
       final payload2 = portablePayload(svc2.view(), fx2.newRoot);
@@ -534,7 +633,9 @@ void main() {
       final saved = svc.save(baseInput(danmakuPrefetch: false));
       expect(saved.backup, isNull);
       expect(saved.migratedShows, 0);
-      final stored = jsonDecode(File(w(home, 'data', 'settings.json')).readAsStringSync()) as Map;
+      final stored = jsonDecode(
+        File(w(home, 'data', 'settings.json')).readAsStringSync(),
+      ) as Map;
       expect(stored['danmakuPrefetch'], false);
       expect(stored['roots'], isEmpty);
       expect(stored['proxy'], '');
@@ -648,7 +749,13 @@ void main() {
           environment: envFor(home, extra: envOverrides),
         );
         try {
-          if (action == 'view') return {'ok': true, 'value': svc.view()};
+          if (action == 'view') {
+            final view = svc.view();
+            // 弹弹play 账号是 Flutter 版新增扩展，旧版 config.js 没有这两个字段。
+            view.remove('dandanAccount');
+            view.remove('dandanConfigured');
+            return {'ok': true, 'value': view};
+          }
           final input = (payload?.call(home) as Map?)?.cast<String, dynamic>();
           if (action == 'validate') {
             return {'ok': true, 'value': svc.validate(input)};
@@ -683,13 +790,13 @@ void main() {
       final dartSnap = snapshotJson(home);
       Map<String, dynamic>? dartViewAfter;
       if (viewAfter) {
-        dartViewAfter = normalizeResult({
-          'ok': true,
-          'value': SettingsService(
-            home,
-            environment: envFor(home, extra: envOverrides),
-          ).view(),
-        }, home);
+        final viewAfter = SettingsService(
+          home,
+          environment: envFor(home, extra: envOverrides),
+        ).view();
+        viewAfter.remove('dandanAccount');
+        viewAfter.remove('dandanConfigured');
+        dartViewAfter = normalizeResult({'ok': true, 'value': viewAfter}, home);
       }
 
       compareJsonOrFail(dartResult, legacyResult, '$name result');
@@ -762,7 +869,8 @@ void main() {
         },
         'too many roots': (h) => {
           'roots': [
-            for (var i = 0; i < 51; i++) {'id': 'r$i', 'name': 'n$i', 'path': 'p$i'},
+            for (var i = 0; i < 51; i++)
+              {'id': 'r$i', 'name': 'n$i', 'path': 'p$i'},
           ],
         },
         'danmaku false': (h) => fixturePayload(h, (p, home) {
@@ -811,7 +919,12 @@ void main() {
         action: 'save',
         payload: (h) => fixturePayload(h, (p, home) {
           p['roots'] = [
-            {'id': 'root-a', 'name': '新收藏', 'path': w(home, '旧媒体'), 'tag': '在看'},
+            {
+              'id': 'root-a',
+              'name': '新收藏',
+              'path': w(home, '旧媒体'),
+              'tag': '在看',
+            },
           ];
           p['clearToken'] = true;
         }),
@@ -823,7 +936,12 @@ void main() {
         action: 'save',
         payload: (h) => fixturePayload(h, (p, home) {
           p['roots'] = [
-            {'id': 'brand-new', 'name': '收藏', 'path': w(home, '新媒体'), 'tag': '正剧'},
+            {
+              'id': 'brand-new',
+              'name': '收藏',
+              'path': w(home, '新媒体'),
+              'tag': '正剧',
+            },
           ];
         }),
         viewAfter: true,

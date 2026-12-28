@@ -532,12 +532,12 @@ void main() {
     );
     expect(find.text('B Part'), findsOneWidget);
 
-    // 跳 OP：默认跳到 01:30
+    // 跳 OP：从当前位置（B Part 的 05:00）向后跳过默认 90 秒
     await _hoverVideo(tester);
     await tester.tap(find.byKey(const ValueKey('player-op-skip')));
     await tester.pumpAndSettle();
-    expect(engine.seeks.last, const Duration(seconds: 90));
-    expect(find.textContaining('跳过 OP'), findsOneWidget);
+    expect(engine.seeks.last, const Duration(seconds: 390));
+    expect(find.text('跳过 OP · +90 秒'), findsOneWidget);
 
     // 右键打开跳过 OP 设置，自定义为 150 秒并持久化
     await _hoverVideo(tester);
@@ -547,17 +547,19 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('跳过 OP 设置'), findsOneWidget);
+    expect(find.text('跳过时长'), findsOneWidget);
     final slider = find.byKey(const ValueKey('op-skip-slider'));
     tester.widget<Slider>(slider).onChanged!(150);
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(app.container.read(uiPrefsProvider).opSkipSeconds, 150);
-    expect(find.text('2:30'), findsOneWidget);
+    expect(find.text('+2:30'), findsOneWidget);
     await _hoverVideo(tester);
     await tester.tap(find.byKey(const ValueKey('player-op-skip')));
     await tester.pumpAndSettle();
-    expect(engine.seeks.last, const Duration(seconds: 150));
+    expect(engine.seeks.last, const Duration(seconds: 540));
+    expect(find.text('跳过 OP · +150 秒'), findsOneWidget);
 
     await disposeApp(tester);
   });

@@ -13,6 +13,7 @@ import '../../data/models.dart';
 import '../../data/player/danmaku_prefetch.dart';
 import '../../state/backend_providers.dart';
 import '../../state/batch_provider.dart';
+import '../../state/embedded_player_provider.dart';
 import '../../state/library_filter.dart';
 import '../../state/library_providers.dart';
 import '../../state/media_source_provider.dart';
@@ -44,6 +45,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   late final TextEditingController _search;
   final FocusNode _searchFocus = FocusNode();
   SearchFocusRequest? _focusRequest;
+  final Set<String> _danmakuWarmKeys = {};
   bool _moreFiltersOpen = false;
 
   @override
@@ -90,6 +92,40 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     context.push('/show/${Uri.encodeComponent(show.id)}');
   }
 
+  /// 首页加载后只预热「接着看」第一部当前集的弹幕，命中缓存时几乎零成本；
+  /// 用户点播放时在途请求会被玩家复用，避免重复下载。
+  void _scheduleDanmakuWarmup(List<Show> continueList) {
+    if (continueList.isEmpty) return;
+    final prefs = ref.read(uiPrefsProvider);
+    if (prefs.playerMode != PlayerMode.embedded || !prefs.danmakuEnabled) {
+      return;
+    }
+    final show = continueList.first;
+    final ep = danmakuTarget(show);
+    if (ep == null) return;
+    final title = danmakuShowTitle(show).trim();
+    if (title.isEmpty) return;
+    final epTitle = danmakuEpisodeTitle(ep);
+    final key = '${show.id}|${ep.num}|$epTitle';
+    if (_danmakuWarmKeys.contains(key)) return;
+    final settings = ref.read(settingsServiceProvider).load();
+    if (!settings.danmakuPrefetch) return;
+    _danmakuWarmKeys.add(key);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(danmakuServiceProvider)
+            .prefetch(
+              showTitle: title,
+              episodeNumber: ep.num,
+              episodeName: epTitle,
+              bgmId: show.bgmId,
+            ),
+      );
+    });
+  }
+
   void _playShow(Show show) {
     final cur = show.current;
     if (cur == null) return;
@@ -125,6 +161,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final sorted = filteredShows(shows, filter);
     final visible = sorted.take(filter.limit).toList();
     final continueList = continueShows(shows);
+    _scheduleDanmakuWarmup(continueList);
     final moreOpen = _moreFiltersOpen || filter.hasExtraFilters;
     final themeInfo = themeChips(unique);
 

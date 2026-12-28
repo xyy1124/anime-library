@@ -1,6 +1,12 @@
 ﻿; 番剧库 Windows 安装包（Inno Setup 6）
-; 构建前先执行 flutter build windows --release。
-; 输出：<repo>/dist/anime-library-windows-x64-setup-2.0.0.exe
+; 请通过 tool\build_installer.ps1 生成：会先以公开模式构建并校验产物不含本机凭据，
+; 再编译此脚本。输出：<repo>/dist/anime-library-windows-x64-setup-2.0.0.exe
+; 直接运行 ISCC 前也必须完成公开构建（Release 目录存在 .public_build_ok 标记），
+; 避免把含 S3 / 弹弹play账号的个人配置构建打进安装包。
+
+#if !FileExists("..\build\windows\x64\runner\Release\.public_build_ok")
+  #error "Public build marker missing. Run tool\build_installer.ps1 (public build) before compiling the installer."
+#endif
 
 #define MyAppName "番剧库"
 #define MyAppVersion "2.0.0"
@@ -35,7 +41,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"
 
 [Files]
-Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}\app"; Excludes: "anime_library.exe,anime_library.pdb,anime_library.exp,anime_library.lib"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}\app"; Excludes: "anime_library.exe,anime_library.pdb,anime_library.exp,anime_library.lib,.public_build_ok,.personal_build"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\build\windows\x64\runner\Release\anime_library.exe"; DestDir: "{app}\app"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
 Source: "..\..\mpv\anime_library_bridge.lua"; DestDir: "{app}\mpv"; Flags: ignoreversion
 Source: "..\..\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion

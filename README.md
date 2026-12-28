@@ -20,7 +20,7 @@
 - **自动匹配**：自动获取 Bangumi 封面、简介、评分、标签与剧集标题；详情页可搜索修正匹配、重命名 / 移动目录并迁移数据，也可用 AI 辅助判断。
 - **AI 辅助（可选）**：接入 DeepSeek API 后可智能匹配备选条目、修正歧义分类、补全未匹配番剧，并支持联网搜索。
 - **内嵌播放器**：基于 libmpv，支持 ASS 特效字幕、多音轨 / 字幕轨、章节、倍速、截图、跳过 OP、同版本连播、续播与迷你播放条；设置页可切换为外接 mpv-lazy。
-- **画质与弹幕**：内置 Anime4K 效率档 / 质量档；自动搜索弹弹play 弹幕，支持多种弹幕类型、透明度、字号、行间距、显示区域、时间校准、屏蔽词与正则。
+- **画质与弹幕**：内置 Anime4K 效率档 / 质量档；自动搜索弹幕，可在设置中配置弹弹play账号以优先获取完整弹幕（未配置或失败时走主接口并直连回退 5dm / Animeko）；首页预热「接着看」首部当前集，打开播放页即与视频并行拉取弹幕，当前集加载后后台预取下一集，支持多种弹幕类型、透明度、字号、行间距、显示区域、时间校准、屏蔽词与正则。
 - **Android 手机端**：通过 WebDAV 串流播放并可直接扫描远程番剧目录；支持多连接切换、手机 / 平板自适应界面、可逐项开关的播放手势、系统亮度与音量、自定义底栏按钮，以及锁定、A-B 循环、定时关闭、画面缩放等工具。
 - **多端同步（可选）**：使用 S3 协议对象存储同步文库、元数据、封面、观看进度与时长，约每 90 秒自动增量同步；手机端扫描结果不会被未更新的远端数据覆盖。
 - **界面**：深色「午夜资料馆」主题与 6 套强调色，桌面与移动端响应式布局，支持键盘快捷键与全局搜索。
@@ -48,6 +48,7 @@ Windows 安装包默认安装到当前用户目录，并创建桌面与开始菜
 可选配置：
 
 - **Bangumi**：在「设置 → Bangumi 与网络」填写访问令牌，可同步收藏与观看状态。
+- **弹弹play 弹幕（可选）**：在「设置 → Bangumi 与网络 → 弹弹play 账号」填写弹弹play 普通账号（邮箱或用户名）和密码，可点「测试登录」校验。配置后优先经 NipaPlay 公共中转获取完整弹弹play弹幕（热门番每集可达数千条）；未配置或账号源不可用时自动回退到公共主接口与 5dm / Animeko 直连源。账号密码仅保存在本机 `data/settings.json`，公开源码与公开安装包不预置任何账号。
 - **AI 辅助**：在「AI 扫描」页填写 DeepSeek API Key。
 - **多端同步**：在「设置 → 多端同步（S3）」填写 S3 配置。
 
@@ -64,9 +65,9 @@ Windows 安装包默认安装到当前用户目录，并创建桌面与开始菜
 ## 数据与隐私
 
 - 媒体库数据、设置、观看进度、缓存与各类配置都保存在本机。Windows 数据位于安装目录下的 `data/` 与 `covers/`；Android 使用应用私有存储。备份或迁移时复制这两个目录即可。
-- 扫描后的自动匹配会访问 Bangumi 及其镜像与封面服务，打开详情页会预取弹弹play 弹幕；这些可在设置中关闭。
-- 只有填写并启用相应配置后，应用才会使用你的 Bangumi 账号、DeepSeek AI 或 S3 同步；WebDAV 仅连接你配置的地址。
-- 访问令牌与密钥仅保存在本机配置文件中，请勿将 `data/` 目录分享给他人。应用不包含遥测或统计上报。
+- 扫描后的自动匹配会访问 Bangumi 及其镜像与封面服务，打开详情页会预取弹幕（配置弹弹play账号后经 NipaPlay 公共中转访问弹弹play，否则使用公共主接口与 5dm / Animeko 直连源）；这些可在设置中关闭。
+- 只有填写并启用相应配置后，应用才会使用你的 Bangumi 账号、弹弹play 账号、DeepSeek AI 或 S3 同步；WebDAV 仅连接你配置的地址。
+- 访问令牌、弹弹play账号密码与密钥仅保存在本机配置文件中，请勿将 `data/` 目录分享给他人。应用不包含遥测或统计上报。
 
 ## 技术栈
 
@@ -110,15 +111,20 @@ flutter test
 测试使用临时目录与模拟网络，不产生真实 AI 费用。Windows 上首次测试 / 构建会编译 native assets，可能需要几分钟。
 
 ```powershell
-# Windows 构建（工程路径含中文时自动映射 ASCII 盘符）
+# 公开构建（默认）：不注入任何本机凭据，产物可分发
 powershell -ExecutionPolicy Bypass -File tool\build_windows.ps1
-
-# 生成 Windows 安装包（需安装 Inno Setup 6，路径按本机安装位置调整）
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" tool\windows_installer.iss
-
-# Android 构建（需设置 ANDROID_HOME 与 JAVA_HOME）
 powershell -ExecutionPolicy Bypass -File tool\build_android.ps1
+
+# 生成公开 Windows 安装包：先公开重建并校验产物无凭据，再调用 Inno Setup 6
+powershell -ExecutionPolicy Bypass -File tool\build_installer.ps1
+
+# 个人配置构建：仅本机使用，会注入 gitignored 的 config\s3_build.json
+# （含 S3 与弹弹play账号），产物含个人凭据，不可上传或分享
+powershell -ExecutionPolicy Bypass -File tool\build_windows.ps1 -Personal
+powershell -ExecutionPolicy Bypass -File tool\build_android.ps1 -Personal
 ```
+
+公开构建与公开安装包不预置任何弹弹play账号或 S3 密钥；个人配置版通过 `config/s3_build.json` 在编译期注入（该文件已加入 `.gitignore`，绝不提交）。构建脚本会在构建后扫描产物：公开模式若检出本机凭据会直接报错，个人模式会确认账号已注入，避免误把个人配置产物当公开版发布。
 
 更详细的开发说明、数据格式与测试列表见 [flutter/README.md](flutter/README.md)。
 

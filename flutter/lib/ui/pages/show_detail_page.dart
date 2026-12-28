@@ -321,22 +321,15 @@ class _ShowDetailPageState extends ConsumerState<ShowDetailPage> {
     });
     unawaited(() async {
       try {
-        final bgm = (show.bgmTitle ?? '').trim();
-        final display = (show.displayTitle ?? '').trim();
-        final title = bgm.isNotEmpty
-            ? bgm
-            : (display.isNotEmpty ? display : show.title);
-        final epTitle = (target.bangumiTitle ?? '').trim().isNotEmpty
-            ? target.bangumiTitle!.trim()
-            : (target.name.trim().isNotEmpty
-                  ? target.name.trim()
-                  : target.file);
+        final title = danmakuShowTitle(show);
+        final epTitle = danmakuEpisodeTitle(target);
         final result = await ref
             .read(danmakuServiceProvider)
             .fetch(
               showTitle: title,
               episodeNumber: target.num,
               episodeName: epTitle,
+              bgmId: show.bgmId,
             );
         if (!mounted || seq != _danmakuSeq) return;
         setState(() {
@@ -1312,10 +1305,7 @@ class _ShowDetailPageState extends ConsumerState<ShowDetailPage> {
         ),
       if (show.bgmStatusLabel == null || show.bgmStatusLabel!.isEmpty) ...[
         if (show.bgmId != null)
-          const ArchivePill(
-            'Bangumi：未收藏',
-            color: ArchiveColors.textDim,
-          )
+          const ArchivePill('Bangumi：未收藏', color: ArchiveColors.textDim)
         else
           ArchivePill(
             '未匹配到 Bangumi 条目，可点「修正匹配」搜索指定',
@@ -1462,10 +1452,7 @@ class _ShowDetailPageState extends ConsumerState<ShowDetailPage> {
                 ArchiveCard(
                   padding: const EdgeInsets.all(28),
                   child: Center(
-                    child: Text(
-                      '这个条目下没有找到视频文件。',
-                      style: texts.bodyMedium,
-                    ),
+                    child: Text('这个条目下没有找到视频文件。', style: texts.bodyMedium),
                   ),
                 )
               else
@@ -1947,9 +1934,7 @@ class _EpisodeRowState extends State<_EpisodeRow> {
       fontSize: compact ? 14 : 13.5,
       fontWeight: compact ? FontWeight.w600 : FontWeight.w500,
       height: 1.3,
-      color: ep.watched
-          ? archive.text.withValues(alpha: 0.72)
-          : archive.text,
+      color: ep.watched ? archive.text.withValues(alpha: 0.72) : archive.text,
     );
   }
 

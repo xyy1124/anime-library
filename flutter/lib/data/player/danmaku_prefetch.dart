@@ -13,6 +13,24 @@ import '../models.dart';
 String episodePath(Show show, Episode ep) =>
     ep.path.isNotEmpty ? ep.path : p.windows.join(show.dir, ep.file);
 
+/// 弹幕搜索使用的番名：优先 Bangumi 标题，其次显示标题，最后原目录名。
+String danmakuShowTitle(Show show) {
+  final bgm = (show.bgmTitle ?? '').trim();
+  if (bgm.isNotEmpty) return bgm;
+  final display = (show.displayTitle ?? '').trim();
+  if (display.isNotEmpty) return display;
+  return show.title;
+}
+
+/// 弹幕匹配使用的剧集标题：Bangumi 分集标题 > 文件名名称 > 文件名。
+String danmakuEpisodeTitle(Episode ep) {
+  final bgmTitle = (ep.bangumiTitle ?? '').trim();
+  if (bgmTitle.isNotEmpty) return bgmTitle;
+  final name = ep.name.trim();
+  if (name.isNotEmpty) return name;
+  return ep.file.trim();
+}
+
 /// 同一版本（字幕组 + 季 + 片源）的正片列表。对应 `mpv/danmaku.js` 的 `sameRelease`。
 List<Episode> sameReleaseEpisodes(Show show, Episode ep) => [
   for (final e in show.episodes)
@@ -103,7 +121,9 @@ class DanmakuJobSpec {
   final Duration timeout;
 }
 
-typedef DanmakuJobSpawn = Future<DanmakuJobHandle> Function(DanmakuJobSpec spec);
+typedef DanmakuJobSpawn = Future<DanmakuJobHandle> Function(
+  DanmakuJobSpec spec,
+);
 
 class _ProcessJobHandle implements DanmakuJobHandle {
   _ProcessJobHandle(this._process);
@@ -171,11 +191,9 @@ final RegExp _jobFileRe = RegExp(
 /// 弹幕预取：按旧版 `mpv/danmaku.js` 的缓存协议调用 mpv-lazy 的 uosc_danmaku 插件，
 /// 只对缓存库里的条目工作、只预取一集，不改动播放器自身的匹配/下载规则。
 class DanmakuPrefetcher {
-  DanmakuPrefetcher({
-    DanmakuJobSpawn? spawn,
-    int Function()? nowSec,
-  }) : _spawn = spawn ?? _defaultSpawn,
-       _nowSec = nowSec ?? (() => DateTime.now().millisecondsSinceEpoch ~/ 1000);
+  DanmakuPrefetcher({DanmakuJobSpawn? spawn, int Function()? nowSec})
+    : _spawn = spawn ?? _defaultSpawn,
+      _nowSec = nowSec ?? (() => DateTime.now().millisecondsSinceEpoch ~/ 1000);
 
   final DanmakuJobSpawn _spawn;
   final int Function() _nowSec;
@@ -213,15 +231,14 @@ class DanmakuPrefetcher {
     if (offline ||
         !danmakuPrefetch ||
         mpv.isEmpty ||
-        !RegExp(r'^mpv\.(exe|com)$', caseSensitive: false).hasMatch(
-          p.windows.basename(mpv),
-        )) {
+        !RegExp(
+          r'^mpv\.(exe|com)$',
+          caseSensitive: false,
+        ).hasMatch(p.windows.basename(mpv))) {
       return {'state': 'skip'};
     }
     final ep = danmakuTarget(show);
-    if (ep == null ||
-        ep.file.isEmpty ||
-        !p.windows.isAbsolute(show.dir)) {
+    if (ep == null || ep.file.isEmpty || !p.windows.isAbsolute(show.dir)) {
       return {'state': 'skip'};
     }
     final video = episodePath(show, ep);
@@ -231,10 +248,9 @@ class DanmakuPrefetcher {
       return {'state': 'skip'};
     }
     final dir = p.windows.join(home, 'script-data', 'uosc_danmaku_cache');
-    final normalized = video.replaceAll('\\', '/').replaceAllMapped(
-      RegExp('[A-Z]'),
-      (m) => m.group(0)!.toLowerCase(),
-    );
+    final normalized = video
+        .replaceAll('\\', '/')
+        .replaceAllMapped(RegExp('[A-Z]'), (m) => m.group(0)!.toLowerCase());
     final key = sha256.convert(utf8.encode(normalized)).toString();
     final file = p.windows.join(dir, 'library-$key.json');
     final pendingJob = _active[file];
@@ -248,9 +264,14 @@ class DanmakuPrefetcher {
     _cleanOldJobs(dir);
     final prevRaw = _readJsonSafe(file, const <String, dynamic>{});
     final prev = prevRaw is Map ? prevRaw : const <String, dynamic>{};
-    Map<String, dynamic> report(String state) => {'state': state, 'num': ep.num};
+    Map<String, dynamic> report(String state) => {
+      'state': state,
+      'num': ep.num,
+    };
     final now = _nowSec();
-    final created = prev['created'] is num ? (prev['created'] as num).toInt() : 0;
+    final created = prev['created'] is num
+        ? (prev['created'] as num).toInt()
+        : 0;
     final hasPrevCreated = prev['created'] is num;
     final age = hasPrevCreated ? now - created : -1;
     final prevId = prev['id'];
@@ -287,8 +308,13 @@ class DanmakuPrefetcher {
       try {
         final cur = _readJsonSafe(file, const <String, dynamic>{});
         if (cur is Map && cur['token'] == token) {
-          final answerRaw = _readJsonSafe(resultFile, const <String, dynamic>{});
-          final answer = answerRaw is Map ? answerRaw : const <String, dynamic>{};
+          final answerRaw = _readJsonSafe(
+            resultFile,
+            const <String, dynamic>{},
+          );
+          final answer = answerRaw is Map
+              ? answerRaw
+              : const <String, dynamic>{};
           final answerState = answerRaw is Map ? answer['state'] : null;
           if (answerState == 'ready' ||
               answerState == 'miss' ||

@@ -446,7 +446,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   Future<void> _skipOp(int seconds) async {
     final st = ref.read(embeddedPlayerProvider);
-    var target = Duration(seconds: seconds);
+    var target = st.position + Duration(seconds: seconds);
     final duration = st.duration;
     if (duration > const Duration(seconds: 1) && target >= duration) {
       target = duration - const Duration(seconds: 1);
@@ -456,7 +456,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (!mounted) return;
     _showActionOsd(
       icon: Symbols.fast_forward_rounded,
-      label: '跳过 OP · ${fmtTime(target.inSeconds)}',
+      label: '跳过 OP · +$seconds 秒',
       duration: const Duration(milliseconds: 1200),
     );
   }
@@ -1934,7 +1934,7 @@ class _OpSkipButtonState extends State<_OpSkipButton> {
     final archive = context.archive;
     final fg = _hover ? archive.accent : Colors.white.withValues(alpha: 0.9);
     return Tooltip(
-      message: '跳过 OP 到 ${fmtTime(widget.seconds)}（右键自定义秒数）',
+      message: '从当前位置向后跳过 ${widget.seconds} 秒（右键自定义时长）',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
@@ -1982,7 +1982,7 @@ class _OpSkipButtonState extends State<_OpSkipButton> {
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  fmtTime(widget.seconds),
+                  '+${fmtTime(widget.seconds)}',
                   style: archiveMonoStyle(
                     size: 10,
                     color: Colors.white.withValues(alpha: 0.62),

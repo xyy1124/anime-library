@@ -559,11 +559,17 @@ void main() {
     expect(app.container.read(embeddedPlayerProvider).rate, 1.0);
     expect(engine.rates.last, 1.0);
 
-    // 顶栏跳 OP。
+    // 顶栏跳 OP：从当前播放位置向后跳过默认 90 秒。
     await showControlsIfHidden(tester);
+    final posBeforeOpSkip =
+        app.container.read(embeddedPlayerProvider).position;
     await tester.tap(find.byKey(const ValueKey('player-op-skip')));
     await tester.pump();
-    expect(engine.seeks.last, const Duration(seconds: 90));
+    expect(
+      engine.seeks.last,
+      posBeforeOpSkip + const Duration(seconds: 90),
+    );
+    expect(find.text('跳过 OP · +90 秒'), findsOneWidget);
 
     // 更多面板：打开倍速弹窗并切换 1.5×。
     await showControlsIfHidden(tester);

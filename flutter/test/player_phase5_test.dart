@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:anime_library/core/app_paths.dart';
 import 'package:anime_library/core/ui_prefs.dart';
 import 'package:anime_library/data/api/backend.dart';
+import 'package:anime_library/data/json_store.dart';
 import 'package:anime_library/data/models.dart';
 import 'package:anime_library/data/network/http_transport.dart';
 import 'package:anime_library/data/player/danmaku_service.dart';
@@ -40,6 +41,47 @@ Future<void> _settle([int turns = 30]) async {
     await Future<void>.delayed(Duration.zero);
   }
 }
+
+String _fiveDmSearchHtml(Map<String, String> items) {
+  final cards = items.entries
+      .map(
+        (e) =>
+            '<article class="anime-card"><a href="https://www.5dm.dev/end/dv${e.key}">'
+            '<h3 title="${e.value}">${e.value}</h3></a></article>',
+      )
+      .join();
+  return '<!doctype html><html><body>$cards</body></html>';
+}
+
+String _fiveDmDetailHtml({
+  required String id,
+  required List<int> links,
+  String line = '1',
+  String? rest,
+}) {
+  final config = jsonEncode({
+    'id': int.tryParse(id) ?? id,
+    'line': int.tryParse(line) ?? 1,
+    'episode': links.isEmpty ? 1 : links.first,
+    'episodeTitle': '第1集',
+    'rest': rest ?? 'https://www.5dm.dev/wp-json/moe/v1/danmaku/$id',
+  });
+  final anchors = links
+      .map(
+        (l) =>
+            '<a class="multilink-btn" href="https://www.5dm.dev/end/dv$id?line=$line&amp;link=$l" '
+            'title="第$l集">第$l集</a>',
+      )
+      .join();
+  return '<html><body><script id="moe-player-config" type="application/json">$config</script>'
+      '<table><tr data-source-row="$line"><td>$anchors</td></tr></table></body></html>';
+}
+
+Map<String, dynamic> _fiveDmDanmakuJson(List<List<Object>> data) => {
+  'code': 0,
+  'records': const <Object>[],
+  'data': data,
+};
 
 class _PlayerEnv {
   _PlayerEnv({
@@ -322,17 +364,19 @@ void main() {
     late Directory tempDir;
     late FakeTransport transport;
     late bool offline;
+    late bool searchDown;
     var now = 1700000000000;
 
     setUp(() {
       tempDir = Directory.systemTemp.createTempSync('anime_danmaku_test_');
       offline = false;
+      searchDown = false;
       now = 1700000000000;
       transport = FakeTransport((req) async {
         if (offline) throw HttpTransportException('网络不可用');
         final url = req.url;
         if (url.contains('/api/v2/search/anime')) {
-          if (url.contains(Uri.encodeQueryComponent('不存在'))) {
+          if (searchDown || url.contains(Uri.encodeQueryComponent('不存在'))) {
             return jsonResponse(200, {'animes': [], 'success': true});
           }
           return jsonResponse(200, {
@@ -352,6 +396,11 @@ void main() {
                   'episodeId': 910,
                   'episodeNumber': '10',
                   'episodeTitle': '第10话',
+                },
+                {
+                  'episodeId': 911,
+                  'episodeNumber': '11',
+                  'episodeTitle': '第11话',
                 },
               ],
             },
@@ -375,6 +424,9 @@ void main() {
               {'p': '1,1,16777215,abc', 'm': '第 10 集弹幕'},
             ],
           });
+        }
+        if (url.contains('/api/v2/comment/911')) {
+          return jsonResponse(200, {'count': 0, 'comments': []});
         }
         return jsonResponse(404, {'error': 'not found'});
       });
@@ -425,6 +477,16 @@ void main() {
         ),
         isTrue,
       );
+      expect(
+        transport.urls.any(
+          (u) =>
+              u.contains('www.5dm.dev') ||
+              u.contains('api.animeko.org') ||
+              u.contains('api.agm.lat'),
+        ),
+        isFalse,
+        reason: '主源已有弹幕时不应再请求兜底源',
+      );
       final cacheFiles = Directory(p.join(tempDir.path, 'data', 'danmaku'))
           .listSync()
           .whereType<File>()
@@ -450,6 +512,66 @@ void main() {
         transport.urls.any((u) => u.contains('/api/v2/comment/910')),
         isTrue,
       );
+    });
+
+    test('搜索无结果/命中但无弹幕都不写空缓存，服务恢复后可重新拉取', () async {
+      final service = makeService();
+      final cacheDir = Directory(p.join(tempDir.path, 'data', 'danmaku'));
+
+      searchDown = true;
+      final failed = await service.fetch(
+        showTitle: '葬送的芙莉莲',
+        episodeNumber: 9,
+        episodeName: 'EP09.mp4',
+      );
+      expect(failed.ok, isTrue);
+      expect(failed.comments, isEmpty);
+      expect(failed.message, contains('未找到匹配的番剧'));
+      expect(cacheDir.existsSync(), isFalse, reason: '搜索异常不应写入负缓存');
+
+      searchDown = false;
+      final recovered = await service.fetch(
+        showTitle: '葬送的芙莉莲',
+        episodeNumber: 9,
+        episodeName: 'EP09.mp4',
+      );
+      expect(recovered.fromCache, isFalse);
+      expect(recovered.comments, hasLength(3));
+
+      // 命中剧集但弹幕为空：给出准确提示，且不缓存空结果。
+      final empty = await service.fetch(showTitle: '葬送的芙莉莲', episodeNumber: 11);
+      expect(empty.ok, isTrue);
+      expect(empty.comments, isEmpty);
+      expect(empty.message, '该集暂无弹幕');
+      expect(cacheDir.listSync().whereType<File>(), hasLength(1));
+      final before = transport.requests.length;
+      final again = await service.fetch(showTitle: '葬送的芙莉莲', episodeNumber: 11);
+      expect(again.fromCache, isFalse);
+      expect(transport.requests.length, greaterThan(before));
+    });
+
+    test('旧版本写入的空负缓存会被忽略并重新走网络', () async {
+      final service = makeService();
+      final file = p.join(
+        tempDir.path,
+        'data',
+        'danmaku',
+        '${sha1Hex('葬送的芙莉莲|9|EP09.mp4')}.json',
+      );
+      putJson(file, {
+        'fetchedAt': now,
+        'animeTitle': null,
+        'episodeTitle': null,
+        'comments': [],
+      });
+      final result = await service.fetch(
+        showTitle: '葬送的芙莉莲',
+        episodeNumber: 9,
+        episodeName: 'EP09.mp4',
+      );
+      expect(result.fromCache, isFalse);
+      expect(result.comments, hasLength(3));
+      expect(transport.requests, isNotEmpty);
     });
 
     test('缓存过期后网络失败回退旧缓存；无缓存时静默失败', () async {
@@ -489,6 +611,12 @@ void main() {
       expect(missingEp.ok, isTrue);
       expect(missingEp.comments, isEmpty);
       expect(missingEp.message, '未找到对应剧集');
+      final cacheDir = Directory(p.join(tempDir.path, 'data', 'danmaku'));
+      expect(
+        cacheDir.existsSync() && cacheDir.listSync().isNotEmpty,
+        isFalse,
+        reason: '未命中番剧/剧集不应写入负缓存',
+      );
 
       const comments = [
         DanmakuComment(time: 1, mode: 1, color: 1, text: '前方高能 Spam'),
@@ -525,6 +653,456 @@ void main() {
           blockRegex: [r'^广告'],
         ).map((c) => c.text),
         ['[广告] 买买买', '233333', '[]'],
+      );
+    });
+
+    test('主源搜索为空时回退 5dm 直连，匹配第一季并写入缓存', () async {
+      const epName =
+          '[DAY][女神のカフェテラス][第1話 「ファミリア」][BDrip][1080P][X264 FLAC].mkv';
+      final fallbackTransport = FakeTransport((req) async {
+        if (req.url.startsWith('https://danmaku-api.152468.xyz/')) {
+          if (req.url.contains('/api/v2/search/anime')) {
+            return jsonResponse(200, {'animes': [], 'success': true});
+          }
+          return jsonResponse(404, {'error': 'not found'});
+        }
+        if (req.url.startsWith('https://www.5dm.dev/?')) {
+          return textResponse(
+            200,
+            _fiveDmSearchHtml({'17612': '女神的露天咖啡厅', '18080': '女神的露天咖啡厅 第二季'}),
+          );
+        }
+        if (req.url == 'https://www.5dm.dev/end/dv17612') {
+          return textResponse(
+            200,
+            _fiveDmDetailHtml(
+              id: '17612',
+              links: [for (var i = 1; i <= 12; i++) i],
+            ),
+          );
+        }
+        if (req.url.startsWith(
+          'https://www.5dm.dev/wp-json/moe/v1/danmaku/17612?',
+        )) {
+          expect(req.url, contains('line=1&episode=1'));
+          return jsonResponse(
+            200,
+            _fiveDmDanmakuJson([
+              [2.95, 0, 16777215, '0', '666'],
+              [5.5, 1, 16711680, '0', '来了'],
+            ]),
+          );
+        }
+        return jsonResponse(404, {'error': 'not found'});
+      });
+      final service = DanmakuService(
+        transport: fallbackTransport,
+        cacheDir: p.join(tempDir.path, 'data', 'danmaku'),
+        proxy: '',
+        nowMs: () => now,
+      );
+      final result = await service.fetch(
+        showTitle: '女神咖啡厅',
+        episodeNumber: 1,
+        episodeName: epName,
+      );
+      expect(result.ok, isTrue);
+      expect(result.fromCache, isFalse);
+      expect(result.animeTitle, '女神的露天咖啡厅');
+      expect(result.episodeTitle, '第1集');
+      expect(result.comments.map((c) => c.text).toList(), ['666', '来了']);
+      expect(result.comments.map((c) => c.mode).toList(), [1, 5]);
+      expect(result.comments.last.color, 16711680);
+      expect(
+        fallbackTransport.urls.first,
+        startsWith('https://danmaku-api.152468.xyz/'),
+      );
+      expect(
+        fallbackTransport.urls.any(
+          (u) =>
+              u.startsWith('https://www.5dm.dev/?') &&
+              u.contains(Uri.encodeQueryComponent('女神咖啡厅')),
+        ),
+        isTrue,
+      );
+      expect(
+        fallbackTransport.urls,
+        contains('https://www.5dm.dev/end/dv17612'),
+      );
+      expect(
+        fallbackTransport.urls.any(
+          (u) =>
+              u.startsWith('https://www.5dm.dev/wp-json/moe/v1/danmaku/17612?'),
+        ),
+        isTrue,
+      );
+      expect(
+        fallbackTransport.urls.any((u) => u.contains('weeblify')),
+        isFalse,
+      );
+
+      final requestCount = fallbackTransport.requests.length;
+      final cached = await service.fetch(
+        showTitle: '女神咖啡厅',
+        episodeNumber: 1,
+        episodeName: epName,
+      );
+      expect(cached.fromCache, isTrue);
+      expect(cached.comments.map((c) => c.text).toList(), ['666', '来了']);
+      expect(fallbackTransport.requests.length, requestCount);
+    });
+
+    test('5dm 第二季第 13 集通过 Animeko 分集映射对齐第 1 集', () async {
+      const epName =
+          '[DAY][女神のカフェテラス][第13話 「ファミリアに黒い影」][BDrip][1080P][X264 FLAC].mkv';
+      final fallbackTransport = FakeTransport((req) async {
+        if (req.url.startsWith('https://danmaku-api.152468.xyz/')) {
+          if (req.url.contains('/api/v2/search/anime')) {
+            return jsonResponse(200, {'animes': [], 'success': true});
+          }
+          return jsonResponse(404, {'error': 'not found'});
+        }
+        if (req.url.startsWith('https://www.5dm.dev/?')) {
+          return textResponse(
+            200,
+            _fiveDmSearchHtml({'50345': '女神的露天咖啡厅', '53826': '女神的露天咖啡厅 第二季'}),
+          );
+        }
+        if (req.url == 'https://www.5dm.dev/end/dv53826') {
+          return textResponse(
+            200,
+            _fiveDmDetailHtml(
+              id: '53826',
+              links: [for (var i = 1; i <= 12; i++) i],
+            ),
+          );
+        }
+        if (req.url.startsWith(
+          'https://www.5dm.dev/wp-json/moe/v1/danmaku/53826?',
+        )) {
+          expect(req.url, contains('line=1&episode=1'));
+          return jsonResponse(
+            200,
+            _fiveDmDanmakuJson([
+              [5.76, 0, 16777215, '0', '来了'],
+            ]),
+          );
+        }
+        if (req.url == 'https://api.animeko.org/v2/subjects/442673') {
+          return jsonResponse(200, {
+            'id': 442673,
+            'name': '女神のカフェテラス 第2期',
+            'nameCn': '女神咖啡厅 第二季',
+            'episodes': [
+              {
+                'episodeId': 1344957,
+                'sort': '13',
+                'ep': '1',
+                'type': 'MAIN',
+                'name': 'Familia 的黑影',
+                'nameCn': 'Familia 的黑影',
+              },
+              {
+                'episodeId': 1344958,
+                'sort': '14',
+                'ep': '2',
+                'type': 'MAIN',
+                'name': '晴天霹雳',
+                'nameCn': '晴天霹雳',
+              },
+            ],
+          });
+        }
+        return jsonResponse(404, {'error': 'not found'});
+      });
+      final service = DanmakuService(
+        transport: fallbackTransport,
+        cacheDir: p.join(tempDir.path, 'data', 'danmaku'),
+        proxy: '',
+        nowMs: () => now,
+      );
+      final result = await service.fetch(
+        showTitle: '女神咖啡厅 第二季',
+        episodeNumber: 13,
+        episodeName: epName,
+        bgmId: 442673,
+      );
+      expect(result.ok, isTrue);
+      expect(result.animeTitle, '女神的露天咖啡厅 第二季');
+      expect(result.episodeTitle, '第1集');
+      expect(result.comments.single.text, '来了');
+      expect(
+        fallbackTransport.urls,
+        contains('https://www.5dm.dev/end/dv53826'),
+      );
+      expect(
+        fallbackTransport.urls.any(
+          (u) =>
+              u.startsWith('https://www.5dm.dev/wp-json/moe/v1/danmaku/53826?'),
+        ),
+        isTrue,
+      );
+      expect(
+        fallbackTransport.urls.any((u) => u.contains('/dv50345')),
+        isFalse,
+        reason: '第二季不应再去请求第一季的 5dm 条目',
+      );
+      expect(
+        fallbackTransport.urls,
+        contains('https://api.animeko.org/v2/subjects/442673'),
+      );
+      expect(
+        fallbackTransport.urls.any(
+          (u) => u.startsWith('https://api.animeko.org/v1/danmaku/'),
+        ),
+        isFalse,
+        reason: '5dm 命中后不再请求 Animeko 弹幕',
+      );
+    });
+
+    test('主源无弹幕、5dm 无结果时采用 Animeko 弹幕', () async {
+      final fallbackTransport = FakeTransport((req) async {
+        if (req.url.startsWith('https://danmaku-api.152468.xyz/')) {
+          if (req.url.contains('/api/v2/search/anime')) {
+            return jsonResponse(200, {
+              'animes': [
+                {'animeId': 1, 'bangumiId': 55, 'animeTitle': '主源空弹幕'},
+              ],
+            });
+          }
+          if (req.url.endsWith('/api/v2/bangumi/55')) {
+            return jsonResponse(200, {
+              'bangumi': {
+                'episodes': [
+                  {
+                    'episodeId': 551,
+                    'episodeNumber': '1',
+                    'episodeTitle': '第1话',
+                  },
+                ],
+              },
+            });
+          }
+          if (req.url.contains('/api/v2/comment/551')) {
+            return jsonResponse(200, {'comments': []});
+          }
+          return jsonResponse(404, {'error': 'not found'});
+        }
+        if (req.url.startsWith('https://www.5dm.dev/?')) {
+          return textResponse(200, '<html><body>没有结果</body></html>');
+        }
+        if (req.url == 'https://api.animeko.org/v2/subjects/398943') {
+          return jsonResponse(200, {
+            'id': 398943,
+            'name': '女神のカフェテラス',
+            'nameCn': '女神咖啡厅',
+            'episodes': [
+              {
+                'episodeId': 1183111,
+                'sort': '1',
+                'ep': '1',
+                'type': 'MAIN',
+                'name': 'Familia',
+                'nameCn': 'Familia',
+              },
+            ],
+          });
+        }
+        if (req.url == 'https://api.animeko.org/v1/danmaku/1183111') {
+          return jsonResponse(200, {
+            'danmakuList': [
+              {
+                'id': 'a',
+                'danmakuInfo': {
+                  'playTime': 1500,
+                  'color': 16711680,
+                  'text': 'Animeko弹幕',
+                  'location': 'TOP',
+                },
+              },
+            ],
+          });
+        }
+        return jsonResponse(404, {'error': 'not found'});
+      });
+      final service = DanmakuService(
+        transport: fallbackTransport,
+        cacheDir: p.join(tempDir.path, 'data', 'danmaku'),
+        proxy: '',
+        nowMs: () => now,
+      );
+      final result = await service.fetch(
+        showTitle: '主源空弹幕',
+        episodeNumber: 1,
+        episodeName: 'EP01.mp4',
+        bgmId: 398943,
+      );
+      expect(result.ok, isTrue);
+      expect(result.animeTitle, '女神咖啡厅');
+      expect(result.episodeTitle, '第1话 Familia');
+      expect(result.comments.single.text, 'Animeko弹幕');
+      expect(result.comments.single.mode, 5);
+      expect(result.comments.single.time, 1.5);
+      expect(
+        fallbackTransport.urls.any((u) => u.contains('/api/v2/comment/551')),
+        isTrue,
+      );
+      expect(
+        fallbackTransport.urls.any(
+          (u) => u.startsWith('https://www.5dm.dev/?'),
+        ),
+        isTrue,
+      );
+      expect(
+        fallbackTransport.urls,
+        contains('https://api.animeko.org/v2/subjects/398943'),
+      );
+      expect(
+        fallbackTransport.urls,
+        contains('https://api.animeko.org/v1/danmaku/1183111'),
+      );
+    });
+
+    test('主源异常时回退 5dm 仍可获取弹幕', () async {
+      final fallbackTransport = FakeTransport((req) async {
+        if (req.url.startsWith('https://danmaku-api.152468.xyz/')) {
+          throw HttpTransportException('主源不可用');
+        }
+        if (req.url.startsWith('https://www.5dm.dev/?')) {
+          return textResponse(200, _fiveDmSearchHtml({'99': '异常兜底番'}));
+        }
+        if (req.url == 'https://www.5dm.dev/end/dv99') {
+          return textResponse(200, _fiveDmDetailHtml(id: '99', links: [1]));
+        }
+        if (req.url.startsWith(
+          'https://www.5dm.dev/wp-json/moe/v1/danmaku/99?',
+        )) {
+          return jsonResponse(
+            200,
+            _fiveDmDanmakuJson([
+              [6, 0, 16777215, '0', '兜底成功'],
+            ]),
+          );
+        }
+        return jsonResponse(404, {'error': 'not found'});
+      });
+      final service = DanmakuService(
+        transport: fallbackTransport,
+        cacheDir: p.join(tempDir.path, 'data', 'danmaku'),
+        proxy: '',
+        nowMs: () => now,
+      );
+      final result = await service.fetch(
+        showTitle: '异常兜底番',
+        episodeNumber: 1,
+        episodeName: '01.mp4',
+      );
+      expect(result.ok, isTrue);
+      expect(result.fromCache, isFalse);
+      expect(result.animeTitle, '异常兜底番');
+      expect(result.episodeTitle, '第1集');
+      expect(result.comments.single.text, '兜底成功');
+      expect(
+        fallbackTransport.urls.first,
+        startsWith('https://danmaku-api.152468.xyz/'),
+      );
+      expect(
+        fallbackTransport.urls.any(
+          (u) => u.startsWith('https://www.5dm.dev/?'),
+        ),
+        isTrue,
+      );
+      expect(fallbackTransport.urls, contains('https://www.5dm.dev/end/dv99'));
+    });
+
+    test('无 bgmId 时通过 Bangumi 镜像搜索 Animeko 番剧并获取弹幕', () async {
+      final fallbackTransport = FakeTransport((req) async {
+        if (req.url.startsWith('https://danmaku-api.152468.xyz/')) {
+          if (req.url.contains('/api/v2/search/anime')) {
+            return jsonResponse(200, {'animes': [], 'success': true});
+          }
+          return jsonResponse(404, {'error': 'not found'});
+        }
+        if (req.url.startsWith('https://www.5dm.dev/?')) {
+          return textResponse(200, '<html><body>没有结果</body></html>');
+        }
+        if (req.url ==
+            'https://api.agm.lat/v0/search/subjects?limit=10&offset=0') {
+          expect(req.method, 'POST');
+          expect(req.headers['Content-Type'], 'application/json');
+          final payload = jsonDecode(req.body!) as Map<String, dynamic>;
+          expect(payload['keyword'], '葬送的芙莉莲');
+          expect(payload['filter'], {
+            'type': [2],
+          });
+          return jsonResponse(200, {
+            'data': [
+              {'id': 400602, 'name': '葬送のフリーレン', 'name_cn': '葬送的芙莉莲'},
+            ],
+            'total': 1,
+          });
+        }
+        if (req.url == 'https://api.animeko.org/v2/subjects/400602') {
+          return jsonResponse(200, {
+            'id': 400602,
+            'name': '葬送のフリーレン',
+            'nameCn': '葬送的芙莉莲',
+            'episodes': [
+              {
+                'episodeId': 1227087,
+                'sort': '1',
+                'ep': '1',
+                'type': 'MAIN',
+                'name': '冒険の終わり',
+                'nameCn': '冒险结束',
+              },
+            ],
+          });
+        }
+        if (req.url == 'https://api.animeko.org/v1/danmaku/1227087') {
+          return jsonResponse(200, {
+            'danmakuList': [
+              {
+                'id': 'b',
+                'danmakuInfo': {
+                  'playTime': 2500,
+                  'color': -1,
+                  'text': '镜像搜索兜底',
+                  'location': 'NORMAL',
+                },
+              },
+            ],
+          });
+        }
+        return jsonResponse(404, {'error': 'not found'});
+      });
+      final service = DanmakuService(
+        transport: fallbackTransport,
+        cacheDir: p.join(tempDir.path, 'data', 'danmaku'),
+        proxy: '',
+        nowMs: () => now,
+      );
+      final result = await service.fetch(
+        showTitle: '葬送的芙莉莲',
+        episodeNumber: 1,
+        episodeName: 'EP01.mp4',
+      );
+      expect(result.ok, isTrue);
+      expect(result.animeTitle, '葬送的芙莉莲');
+      expect(result.episodeTitle, '第1话 冒险结束');
+      expect(result.comments.single.text, '镜像搜索兜底');
+      expect(result.comments.single.color, 16777215);
+      expect(
+        fallbackTransport.requests.any(
+          (r) =>
+              r.url ==
+              'https://api.agm.lat/v0/search/subjects?limit=10&offset=0',
+        ),
+        isTrue,
+      );
+      expect(
+        fallbackTransport.urls,
+        contains('https://api.animeko.org/v2/subjects/400602'),
       );
     });
   });
@@ -799,12 +1377,89 @@ void main() {
       expect(s.danmakuEpisodeTitle, '第9话');
       final cacheDir = Directory(env.home.paths.danmakuDir);
       expect(cacheDir.existsSync(), isTrue);
-      expect(cacheDir.listSync().whereType<File>(), hasLength(1));
+      // 当前集缓存 + 后台预取的下一集缓存。
+      expect(cacheDir.listSync().whereType<File>(), hasLength(2));
 
       // 关闭弹幕偏好后再打开新的一集：播放不受影响，状态静默。
       env.container.read(uiPrefsProvider.notifier).setDanmakuEnabled(false);
       await _settle(4);
       expect(env.state.danmakuStatus, 'disabled');
+    });
+
+    test('当前集加载完成后后台预取下一集，切到下一集直接命中缓存', () async {
+      final env = await _createEnv(
+        prefs: {'danmakuEnabled': true},
+        handler: (req) async {
+          final url = req.url;
+          if (url.contains('/api/v2/search/anime')) {
+            return jsonResponse(200, {
+              'animes': [
+                {'animeId': 1, 'bangumiId': 77, 'animeTitle': '葬送的芙莉莲'},
+              ],
+            });
+          }
+          if (url.endsWith('/api/v2/bangumi/77')) {
+            return jsonResponse(200, {
+              'bangumi': {
+                'episodes': [
+                  {
+                    'episodeId': 901,
+                    'episodeNumber': '9',
+                    'episodeTitle': '第9话',
+                  },
+                  {
+                    'episodeId': 910,
+                    'episodeNumber': '10',
+                    'episodeTitle': '第10话',
+                  },
+                ],
+              },
+            });
+          }
+          if (url.contains('/api/v2/comment/901')) {
+            return jsonResponse(200, {
+              'comments': [
+                {'p': '1,1,16777215,abc', 'm': '第9集弹幕'},
+              ],
+            });
+          }
+          if (url.contains('/api/v2/comment/910')) {
+            return jsonResponse(200, {
+              'comments': [
+                {'p': '1,1,16777215,abc', 'm': '第10集弹幕'},
+              ],
+            });
+          }
+          return jsonResponse(404, {});
+        },
+      );
+      addTearDown(env.dispose);
+      final ep09 = p.windows.join(env.home.frierenDir, 'EP09.mp4');
+      final ep10 = p.windows.join(env.home.frierenDir, 'EP10.mp4');
+      await env.player.openFile(file: ep09, shows: env.shows);
+      await _settle(80);
+      expect(env.state.danmakuStatus, 'ready');
+      expect(env.state.danmaku.map((c) => c.text).toList(), ['第9集弹幕']);
+      final cacheDir = Directory(env.home.paths.danmakuDir);
+      // 第 9 集写入缓存后，后台预取的下一集（第 10 集）也已写入。
+      expect(cacheDir.listSync().whereType<File>(), hasLength(2));
+      final comment910 = env.transport.requests
+          .where((r) => r.url.contains('/api/v2/comment/910'))
+          .length;
+      expect(comment910, 1);
+
+      await env.player.openQueuePath(ep10);
+      await _settle(30);
+      expect(env.state.episodeNum, 10);
+      expect(env.state.danmakuStatus, 'ready');
+      expect(env.state.danmaku.map((c) => c.text).toList(), ['第10集弹幕']);
+      expect(
+        env.transport.requests
+            .where((r) => r.url.contains('/api/v2/comment/910'))
+            .length,
+        1,
+        reason: '切到第 10 集应命中预取缓存，不再重复请求',
+      );
     });
 
     test('弹幕接口失败不影响播放', () async {

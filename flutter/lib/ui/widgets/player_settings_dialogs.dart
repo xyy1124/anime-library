@@ -987,7 +987,7 @@ class _DanmakuSettingsDialogState
     return ArchiveDialog(
       eyebrow: 'DANMAKU',
       title: '弹幕设置',
-      subtitle: '弹幕来源为弹弹play 兼容接口，结果缓存在本地 data/danmaku/。',
+      subtitle: '配置弹弹play账号后优先获取完整弹弹play弹幕；未配置或失败时使用主接口与 5dm / Animeko 直连兜底，结果缓存在本地 data/danmaku/。',
       width: 640,
       maxHeight: 780,
       onClose: () => Navigator.of(context).pop(),
@@ -1324,7 +1324,7 @@ class _OpSkipSettingsDialogState extends ConsumerState<_OpSkipSettingsDialog> {
     return ArchiveDialog(
       eyebrow: 'SKIP INTRO',
       title: '跳过 OP 设置',
-      subtitle: '点击播放页「跳 OP」按钮时，直接跳转到设置的片头结束时间。',
+      subtitle: '点击播放页「跳 OP」按钮时，从当前播放位置向后跳过设置的时长。',
       width: 520,
       maxHeight: 560,
       onClose: () => Navigator.of(context).pop(),
@@ -1349,7 +1349,7 @@ class _OpSkipSettingsDialogState extends ConsumerState<_OpSkipSettingsDialog> {
         children: [
           Row(
             children: [
-              Expanded(child: Text('OP 结束时间', style: texts.titleSmall)),
+              Expanded(child: Text('跳过时长', style: texts.titleSmall)),
               Text(
                 '${fmtTime(_seconds)} · $_seconds 秒',
                 style: archiveMonoStyle(size: 13, color: archive.accent),

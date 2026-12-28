@@ -80,6 +80,8 @@ final danmakuServiceProvider = Provider<DanmakuService>((ref) {
   return DanmakuService(
     transport: backend.transport,
     cacheDir: paths.danmakuDir,
+    dandanAccount: settings.dandanAccount,
+    dandanPassword: settings.dandanPassword,
     proxy: settings.proxy,
   );
 });
@@ -90,6 +92,7 @@ class EmbeddedPlayerState {
     this.loading = false,
     this.file,
     this.showId,
+    this.bgmId,
     this.showTitle,
     this.episodeTitle,
     this.episodeNum,
@@ -124,6 +127,7 @@ class EmbeddedPlayerState {
   final bool loading;
   final String? file;
   final String? showId;
+  final num? bgmId;
   final String? showTitle;
   final String? episodeTitle;
   final num? episodeNum;
@@ -199,6 +203,7 @@ class EmbeddedPlayerState {
     Object? loading = _unset,
     Object? file = _unset,
     Object? showId = _unset,
+    Object? bgmId = _unset,
     Object? showTitle = _unset,
     Object? episodeTitle = _unset,
     Object? episodeNum = _unset,
@@ -230,6 +235,7 @@ class EmbeddedPlayerState {
     loading: identical(loading, _unset) ? this.loading : loading as bool,
     file: identical(file, _unset) ? this.file : file as String?,
     showId: identical(showId, _unset) ? this.showId : showId as String?,
+    bgmId: identical(bgmId, _unset) ? this.bgmId : bgmId as num?,
     showTitle: identical(showTitle, _unset)
         ? this.showTitle
         : showTitle as String?,
@@ -510,22 +516,11 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
     return out.isEmpty ? [episodePath(show, ep)] : out;
   }
 
-  String _showTitleFor(Show show) {
-    final bgm = (show.bgmTitle ?? '').trim();
-    if (bgm.isNotEmpty) return bgm;
-    final display = (show.displayTitle ?? '').trim();
-    if (display.isNotEmpty) return display;
-    return show.title;
-  }
+  String _showTitleFor(Show show) => danmakuShowTitle(show);
 
   static String? _episodeTitleFor(Episode episode) {
-    final bgmTitle = (episode.bangumiTitle ?? '').trim();
-    if (bgmTitle.isNotEmpty) return bgmTitle;
-    final name = episode.name.trim();
-    if (name.isNotEmpty) return name;
-    final file = episode.file.trim();
-    if (file.isNotEmpty) return file;
-    return null;
+    final title = danmakuEpisodeTitle(episode);
+    return title.isEmpty ? null : title;
   }
 
   /// 从番剧列表/详情页打开一集（自动推导剧集信息与同版本连播队列）。
@@ -585,6 +580,7 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
       queue: queue,
       queueIndex: index,
       showId: show?.id,
+      bgmId: show?.bgmId,
       showTitle: show == null ? null : _showTitleFor(show),
       episodeNum: episode?.num,
       episodeTitle: epTitle,
@@ -598,6 +594,7 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
     int queueIndex = 0,
     bool preserveMeta = false,
     String? showId,
+    num? bgmId,
     String? showTitle,
     num? episodeNum,
     String? episodeTitle,
@@ -614,6 +611,7 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
     final old = state;
     final nextQueue = queue ?? (preserveMeta ? old.queue : <String>[file]);
     final nextShowId = preserveMeta ? old.showId : showId;
+    final nextBgmId = preserveMeta ? old.bgmId : bgmId;
     final nextShowTitle = preserveMeta ? old.showTitle : showTitle;
     final nextEpisodeNum = preserveMeta
         ? (queueIndex >= 0 && queueIndex < _queueNums.length
@@ -638,6 +636,7 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
       loading: true,
       file: file,
       showId: nextShowId,
+      bgmId: nextBgmId,
       showTitle: nextShowTitle,
       episodeTitle: nextEpisodeTitle,
       episodeNum: nextEpisodeNum,
@@ -655,6 +654,19 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
       subtitleDelay: old.subtitleDelay,
       danmakuStatus: prefs.danmakuEnabled ? 'loading' : 'disabled',
     );
+    if (prefs.danmakuEnabled && (nextShowTitle ?? '').trim().isNotEmpty) {
+      // 与视频打开并行开始拉弹幕；_loadDanmakuForCurrent 稍后会复用同一在途请求或缓存。
+      unawaited(
+        ref
+            .read(danmakuServiceProvider)
+            .prefetch(
+              showTitle: nextShowTitle!.trim(),
+              episodeNumber: nextEpisodeNum,
+              episodeName: nextEpisodeTitle,
+              bgmId: nextBgmId,
+            ),
+      );
+    }
     try {
       final source = ref.read(mediaSourceProvider);
       final missing = source.missingReason(file);
@@ -711,6 +723,7 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
           loading: false,
           file: file,
           showId: nextShowId,
+          bgmId: nextBgmId,
           showTitle: nextShowTitle,
           episodeTitle: nextEpisodeTitle,
           episodeNum: nextEpisodeNum,
@@ -946,6 +959,7 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
             showTitle: title,
             episodeNumber: state.episodeNum,
             episodeName: state.episodeTitle,
+            bgmId: state.bgmId,
           );
       if (_disposed || seq != _danmakuSeq || _currentFile != file) return;
       if (!ref.read(uiPrefsProvider).danmakuEnabled) return;
@@ -958,6 +972,7 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
           danmakuEpisodeTitle: result.episodeTitle,
           danmakuMessage: result.message,
         );
+        if (comments.isNotEmpty) _prefetchNextDanmaku();
       } else {
         state = state.copyWith(
           danmaku: const [],
@@ -973,6 +988,31 @@ class EmbeddedPlayerNotifier extends Notifier<EmbeddedPlayerState> {
         danmakuMessage: _errorText(e),
       );
     }
+  }
+
+  /// 当前集弹幕就绪后，后台预取连播队列下一集，避免自动连播时再等下载。
+  void _prefetchNextDanmaku() {
+    final current = state;
+    if (!current.active || _disposed) return;
+    if (!ref.read(uiPrefsProvider).danmakuEnabled) return;
+    final title = (current.showTitle ?? '').trim();
+    if (title.isEmpty) return;
+    final idx = current.queueIndex;
+    final next = idx + 1;
+    if (idx < 0 || next >= current.queue.length) return;
+    final nextNum = next < _queueNums.length ? _queueNums[next] : null;
+    final nextTitle = next < _queueTitles.length ? _queueTitles[next] : null;
+    if (nextNum == null && (nextTitle ?? '').trim().isEmpty) return;
+    unawaited(
+      ref
+          .read(danmakuServiceProvider)
+          .prefetch(
+            showTitle: title,
+            episodeNumber: nextNum,
+            episodeName: nextTitle,
+            bgmId: current.bgmId,
+          ),
+    );
   }
 
   Future<void> reloadDanmaku() => _loadDanmakuForCurrent();

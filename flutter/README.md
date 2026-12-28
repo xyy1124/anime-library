@@ -85,7 +85,7 @@ cd W:\flutter
 flutter build windows --release
 ```
 
-或直接运行脚本（自动映射 `W:` 后构建）：`powershell -File tool\build_windows.ps1`。
+或直接运行脚本（自动映射 `W:` 后构建）：`powershell -NoProfile -ExecutionPolicy Bypass -File tool\build_windows.ps1`。默认是公开构建（不注入本机凭据）；个人配置版加 `-Personal`（读取 gitignored 的 `config\s3_build.json`，内含 S3 与弹弹play账号，产物不可分发）。脚本构建后会扫描 `Release/data/app.so`：公开模式检出本机凭据会报错，个人模式确认弹弹play账号密码已注入。生成公开 Windows 安装包请用 `tool\build_installer.ps1`（先公开重建并校验，再调用 ISCC；`windows_installer.iss` 也会检查 Release 目录的 `.public_build_ok` 标记）。
 
 其他注意点（已在代码里处理，改动时别破坏）：
 
@@ -111,13 +111,13 @@ flutter build apk --release --target-platform android-arm64
 ```
 
 - 不要加 `--no-pub`：Flutter 只有执行 pub/平台工具链刷新时才会按 release 模式重写 `GeneratedPluginRegistrant.java`（过滤掉 `integration_test` 等 dev 依赖插件），否则 release 编译会报找不到 `IntegrationTestPlugin`。
-- 也可运行脚本（自动映射 `W:`、检查 Android SDK/Java 环境并可选读取 `config\s3_build.json`）：`powershell -NoProfile -ExecutionPolicy Bypass -File tool\build_android.ps1`（需先设置好 `ANDROID_HOME`、`JAVA_HOME` 与代理环境变量）。
+- 也可运行脚本（自动映射 `W:`、检查 Android SDK/Java 环境；默认公开构建不注入凭据，个人配置版加 `-Personal` 读取 `config\s3_build.json`）：`powershell -NoProfile -ExecutionPolicy Bypass -File tool\build_android.ps1`（需先设置好 `ANDROID_HOME`、`JAVA_HOME` 与代理环境变量）。脚本构建后会解压扫描 APK 内 `libapp.so`：公开模式检出本机凭据会报错，个人模式确认弹弹play账号密码已注入。
 - 产物：`build/app/outputs/flutter-apk/app-release.apk`（约 28MB，release 使用调试签名，自用可直接安装；`build/` 在 `.gitignore` 中）。包体优化配置在 `android/app/build.gradle.kts`：`defaultConfig.ndk.abiFilters` 仅保留 `arm64-v8a`（`media_kit_libs_android_video` 的 libmpv jar 虽自带 `arm64-v8a/armeabi-v7a/x86_64`，但不再打入另外两个 ABI），`packaging.jniLibs.useLegacyPackaging = true` 让 APK 内的 `.so` 以 deflate 压缩存储（清单 `extractNativeLibs=true`，安装时解压），实测体积从约 104MB 降到约 28MB。仅支持 64 位 ARM 真机；如需 x86_64 模拟器，临时调整 `abiFilters` 即可。
 - 字体与资源优化：`assets/fonts/` 下的 `NotoSerifSC-Variable.ttf` 与 `LXGWWenKaiMono-Regular.ttf` 是常用字子集（ASCII + 常用标点 + GB2312 + JIS X 0208 + `lib/**/*.dart` 实际用字，约 1.1 万字符；衬线 25.1MB→8.8MB、文楷 19.4MB→5.7MB，保留可变字重轴与内部族名），完整原字体保存在 `assets/fonts/full/` 不参与打包；修改字符集后可运行 `python tool/subset_fonts.py` 重新生成（需 `fonttools`）。`pubspec.yaml` 的 `assets:` 仅显式列出 `assets/brand/app_icon.ico` 与 `assets/shaders/`，不再打包未使用的品牌 PNG。
-- `config/s3_build.json` 是可选的本地构建注入文件（含 S3 凭据，已在 `.gitignore` 中排除，绝不提交或写入文档）；公开 Release 构建不传该参数，不包含任何 S3 凭据，手机端首次打开需在设置里手动填写 S3 配置。
+- `config/s3_build.json` 是可选的本机构建注入文件（含 S3 凭据与弹弹play账号密码，已在 `.gitignore` 中排除，绝不提交或写入文档）；公开 Release 构建不传该参数，不包含任何 S3 凭据或弹弹play账号（`DANDANPLAY_ACCOUNT`/`DANDANPLAY_PASSWORD` 默认为空），手机端首次打开需在设置里手动填写 S3 配置与弹弹play账号。`tool/build_guard.ps1` 提供共享的凭据扫描校验。
 - `media_kit_libs_android_video` 会在 Gradle 配置阶段从 GitHub 下载 libmpv Android 各 ABI 的 jar 到 `build/media_kit_libs_android_video/output`；`nativeapi_flutter`/`cnativeapi` 的 Android native assets 由 NDK clang 在 Gradle 内编译。
 - 安装：把 APK 传到手机（或 `adb install -r ...`）后打开「番剧库」，首次进入「设置 → WebDAV 媒体源」填写局域网 WebDAV 地址，再回到首页点「重新扫描」或「扫描设置…」即可直接读取并扫描远程番剧目录（无需挂载本机存储）；S3 同步在「设置 → 多端同步（S3）」自行配置。
-- 原生亮度/音量：`android/app/src/main/kotlin/com/animelibrary/anime_library/MainActivity.kt` 注册 `anime_library/device_controls` 通道（窗口亮度 `screenBrightness` 与 `AudioManager.STREAM_MUSIC` 系统音量），修改后需重新构建 APK（Gradle 自动编译 Kotlin）。APK 内仅含 `lib/arm64-v8a/*.so`，`libapp.so` 包含弹幕每行间距、控制遮罩、手机详情页 `detail-poster`、桌面中央播放键 `player-center-play-button`、同步清单 `covers-manifest.json`、元数据追踪 `metaBaselines`、选集遮罩/定位 `player-drawer-barrier`/`player-drawer-list`，以及 WebDAV 扫描/同步基线 `webdav_scan_source.dart`、`WebDavScanSource`、`resolveScanRoots`、`listScanSubdirs`、`sync-state.json` 标识。当前全量测试 275 项通过，`flutter analyze --no-pub` 无问题。
+- 原生亮度/音量：`android/app/src/main/kotlin/com/animelibrary/anime_library/MainActivity.kt` 注册 `anime_library/device_controls` 通道（窗口亮度 `screenBrightness` 与 `AudioManager.STREAM_MUSIC` 系统音量），修改后需重新构建 APK（Gradle 自动编译 Kotlin）。APK 内仅含 `lib/arm64-v8a/*.so`，`libapp.so` 包含弹幕每行间距、控制遮罩、手机详情页 `detail-poster`、桌面中央播放键 `player-center-play-button`、同步清单 `covers-manifest.json`、元数据追踪 `metaBaselines`、选集遮罩/定位 `player-drawer-barrier`/`player-drawer-list`，以及 WebDAV 扫描/同步基线 `webdav_scan_source.dart`、`WebDavScanSource`、`resolveScanRoots`、`listScanSubdirs`、`sync-state.json` 标识。当前全量测试 310 项通过，`flutter analyze --no-pub` 无问题。
 
 ## 目录
 
@@ -189,7 +189,10 @@ flutter build apk --release --target-platform android-arm64
 - `lib/ui/pages/` — 番剧库首页、番剧详情、AI 扫描、设置、内嵌播放页 `player_page.dart`
 - `lib/ui/widgets/` — 组件库（背景、按钮/开关/芯片/弹窗、Toast、封面与卡片、扫描设置对话框、修正匹配面板、AI 智能匹配面板 `ai_match_dialog.dart`、单部 AI 歧义分类面板 `ai_classify_dialog.dart`、单集分类面板 `episode_classify_dialog.dart`、播放器弹窗 `player_settings_dialogs.dart`（画质档/倍速 0.25×–4×/音轨与字幕/弹幕设置/手势与控制/播放器按钮/画面比例/画面缩放/屏幕方向/循环与随机/定时关闭）、快捷键帮助）
 - `assets/` — 品牌图标（仅 `app_icon.ico` 打包）、Noto Serif SC 与霞鹜文楷等宽字幕字体的子集（完整原字体在 `assets/fonts/full/` 不打包）、Anime4K 着色器
-- `tool/build_windows.ps1` — 通过 `subst` ASCII 盘符构建 Windows release
+- `tool/build_windows.ps1` — 通过 `subst` ASCII 盘符构建 Windows release（默认公开构建；`-Personal` 注入本机配置并校验注入；公开模式扫描产物无凭据）
+- `tool/build_android.ps1` — Android arm64 release 构建（默认公开；`-Personal` 注入本机配置并校验 APK 内 `libapp.so`）
+- `tool/build_installer.ps1` — 先生成并校验公开 Windows 产物，再调用 Inno Setup 6 生成安装包
+- `tool/build_guard.ps1` — 构建脚本共享的本地凭据扫描/注入校验（只输出键名，不回显值）
 - `tool/subset_fonts.py` — 从 `assets/fonts/full/` 完整字体生成随包子集（ASCII + 标点 + GB2312 + JIS X 0208 + 代码用字）
 - `tool/legacy_oracle.cjs` / `tool/oracle_fetch.cjs` / `tool/parity_check.dart` — 对照测试工具（Node oracle 加载旧版 `server.js`；Dart 对照 CLI）
 - `tool/real_mpv_check.dart` — 真实 mpv-lazy 外部播放 IPC / 进度写入验证脚本
