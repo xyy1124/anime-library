@@ -7,6 +7,7 @@ import 'package:anime_library/data/api/backend.dart';
 import 'package:anime_library/data/repository/library_repository.dart';
 import 'package:anime_library/data/scanning/scanner.dart';
 import 'package:anime_library/data/settings/settings_service.dart';
+import 'package:anime_library/services/media/media_source.dart';
 import 'package:anime_library/services/media/webdav_client.dart';
 import 'package:anime_library/services/media/webdav_scan_source.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -168,9 +169,7 @@ void main() {
     expect(raw, isNotNull);
     final shows = (raw!['shows'] as List).cast<Map>();
     expect(shows, hasLength(2));
-    final byRoot = {
-      for (final s in shows) '${s['root']}': s,
-    };
+    final byRoot = {for (final s in shows) '${s['root']}': s};
     final a = byRoot['正追']!;
     expect(a['title'], '番剧甲');
     expect(a['dir'], r'Z:\正追\番剧甲');
@@ -198,6 +197,233 @@ void main() {
     );
     expect(again, isNotNull);
     expect((again!['shows'] as List), hasLength(2));
+  });
+
+  test('resolveRoots：自动识别电脑目录前缀 Z:\\动漫 并用于扫描与播放映射', () async {
+    const cfg = WebDavConfig(baseUrl: 'http://dav.local/dav/115/动漫/');
+    final tree = <String, List<WebDavEntry>>{
+      '/dav/115/动漫': [_dir('正追'), _dir('完结'), _file('说明.txt')],
+      '/dav/115/动漫/正追': [_dir('番剧甲'), _dir('.hidden')],
+      '/dav/115/动漫/正追/番剧甲': [
+        _file('[Sakurato] 番剧甲 - 01 [1080p].mkv'),
+        _file('[Sakurato] 番剧甲 - 02 [1080p].mkv'),
+      ],
+      '/dav/115/动漫/完结': [_dir('番剧乙')],
+      '/dav/115/动漫/完结/番剧乙': [_file('番剧乙 第01话.mp4')],
+    };
+    final client = _FakeDavClient(cfg, tree);
+    final libFile = p.join(home, 'data', 'library.json');
+    File(libFile).writeAsStringSync(
+      jsonEncode({
+        'shows': [
+          {'root': '正追', 'dir': r'Z:\动漫\正追\番剧甲', 'tag': '在追'},
+          {'root': '完结', 'dir': r'Z:\动漫\完结\番剧乙', 'tag': '完结'},
+        ],
+      }),
+    );
+    final paths = AppPaths(home);
+    final source = WebDavScanSource(
+      config: cfg,
+      client: client,
+      mappingFile: paths.webDavMapFile,
+    );
+    final roots = await source.resolveRoots(libraryFile: libFile);
+    expect(roots.map((r) => (r.name, r.path, r.tag)).toSet(), {
+      ('正追', r'Z:\动漫\正追', '在追'),
+      ('完结', r'Z:\动漫\完结', '完结'),
+    });
+    expect(client.requested, contains('/dav/115/动漫'));
+    expect(client.requested, contains('/dav/115/动漫/正追/番剧甲'));
+    expect(client.requested.any((r) => r.contains('/动漫/动漫')), isFalse);
+
+    final mapStore = WebDavMappingStore(paths.webDavMapFile);
+    expect(mapStore.read(cfg.baseUrl), r'Z:\动漫');
+    final media = WebDavMediaSource(
+      config: cfg,
+      mappingFile: paths.webDavMapFile,
+    );
+    expect(
+      media
+          .mapLibraryPath(r'Z:\动漫\正追\番剧甲\[Sakurato] 番剧甲 - 01 [1080p].mkv')
+          .pathSegments,
+      ['dav', '115', '动漫', '正追', '番剧甲', '[Sakurato] 番剧甲 - 01 [1080p].mkv'],
+    );
+    expect(media.canOpen(r'Z:\动漫\正追\番剧甲\EP01.mkv'), isTrue);
+
+    // 新的扫描源实例仅凭本地映射也能展开子目录（对应扫描设置里点「展开」）。
+    final fresh = WebDavScanSource(
+      config: cfg,
+      client: client,
+      mappingFile: paths.webDavMapFile,
+    );
+    final entries = await fresh.listDir(r'Z:\动漫\正追');
+    expect(
+      entries.where((e) => e.directory).map((e) => e.name),
+      containsAll(<String>['番剧甲', '.hidden']),
+    );
+
+    final repo = LibraryRepository(
+      paths: paths,
+      settings: SettingsService(home, environment: const {}),
+      offline: true,
+      useIsolate: false,
+      ensureProgressFile: false,
+      aiEnabled: () => false,
+      webDavScanSource: () => source,
+    );
+    addTearDown(repo.dispose);
+    final raw = await repo.scan(mode: 'deep', clock: () => 1700000000000);
+    expect(raw, isNotNull);
+    final shows = (raw!['shows'] as List).cast<Map>();
+    final byRoot = {for (final s in shows) '${s['root']}': s};
+    expect(byRoot['正追']!['dir'], r'Z:\动漫\正追\番剧甲');
+    expect(byRoot['正追']!['tag'], '在追');
+    expect(
+      ((byRoot['正追']!['episodes'] as List).first as Map)['path'],
+      r'Z:\动漫\正追\番剧甲\[Sakurato] 番剧甲 - 01 [1080p].mkv',
+    );
+    expect(byRoot['完结']!['dir'], r'Z:\动漫\完结\番剧乙');
+
+    final dirs = await repo.listScanSubdirs(r'Z:\动漫\正追');
+    expect(dirs, ['番剧甲']);
+  });
+
+  test('resolveRoots：空文库按 WebDAV 地址末段猜前缀 /dav/115/动漫/ → Z:\\动漫', () async {
+    const cfg = WebDavConfig(baseUrl: 'http://dav.local/dav/115/动漫/');
+    final client = _FakeDavClient(cfg, {
+      '/dav/115/动漫': [_dir('正追'), _dir('完结')],
+      '/dav/115/动漫/正追': [_dir('番剧甲')],
+      '/dav/115/动漫/完结': [_dir('番剧乙')],
+    });
+    final paths = AppPaths(home);
+    final source = WebDavScanSource(
+      config: cfg,
+      client: client,
+      mappingFile: paths.webDavMapFile,
+    );
+    final roots = await source.resolveRoots(
+      libraryFile: p.join(home, 'data', 'library.json'),
+    );
+    expect(roots.map((r) => (r.name, r.path, r.tag)).toSet(), {
+      ('正追', r'Z:\动漫\正追', '在追'),
+      ('完结', r'Z:\动漫\完结', '完结'),
+    });
+    expect(client.requested, ['/dav/115/动漫']);
+    expect(WebDavMappingStore(paths.webDavMapFile).read(cfg.baseUrl), r'Z:\动漫');
+  });
+
+  test('resolveRoots：手动 virtualRoot 覆盖自动识别', () async {
+    const cfg = WebDavConfig(
+      baseUrl: 'http://dav.local/dav/115/手动/',
+      virtualRoot: r'Z:\动漫',
+    );
+    final client = _FakeDavClient(cfg, {
+      '/dav/115/手动': [_dir('正追'), _dir('完结')],
+      '/dav/115/手动/正追': [_dir('番剧甲')],
+    });
+    final libFile = p.join(home, 'data', 'library.json');
+    File(libFile).writeAsStringSync(
+      jsonEncode({
+        'shows': [
+          {'root': '正追', 'dir': r'Z:\动漫\正追\番剧甲', 'tag': '在追'},
+        ],
+      }),
+    );
+    final paths = AppPaths(home);
+    final source = WebDavScanSource(
+      config: cfg,
+      client: client,
+      mappingFile: paths.webDavMapFile,
+    );
+    final roots = await source.resolveRoots(libraryFile: libFile);
+    expect(roots.map((r) => (r.name, r.path, r.tag)).toSet(), {
+      ('正追', r'Z:\动漫\正追', '在追'),
+      ('完结', r'Z:\动漫\完结', '完结'),
+    });
+    expect(client.requested, ['/dav/115/手动']);
+    final entries = await source.listDir(r'Z:\动漫\正追');
+    expect(entries.map((e) => e.name), ['番剧甲']);
+    expect(WebDavMappingStore(paths.webDavMapFile).read(cfg.baseUrl), isNull);
+  });
+
+  test('resolveRoots：复用已保存映射，文库变更后重新识别并更新', () async {
+    const cfg = WebDavConfig(baseUrl: 'http://dav.local/dav/115/动漫/');
+    final client = _FakeDavClient(cfg, {
+      '/dav/115/动漫': [_dir('正追')],
+      '/dav/115/动漫/正追': [_dir('番剧甲')],
+      '/dav/115/动漫/正追/番剧甲': [_file('EP01.mkv')],
+    });
+    final libFile = p.join(home, 'data', 'library.json');
+    File(libFile).writeAsStringSync(
+      jsonEncode({
+        'shows': [
+          {'root': '正追', 'dir': r'Z:\动漫\正追\番剧甲', 'tag': '在追'},
+        ],
+      }),
+    );
+    final paths = AppPaths(home);
+    WebDavMappingStore(paths.webDavMapFile).write(cfg.baseUrl, r'Z:\旧目录');
+    final source = WebDavScanSource(
+      config: cfg,
+      client: client,
+      mappingFile: paths.webDavMapFile,
+    );
+    await source.resolveRoots(libraryFile: libFile);
+    expect(WebDavMappingStore(paths.webDavMapFile).read(cfg.baseUrl), r'Z:\动漫');
+
+    client.requested.clear();
+    final second = WebDavScanSource(
+      config: cfg,
+      client: client,
+      mappingFile: paths.webDavMapFile,
+    );
+    final roots = await second.resolveRoots(libraryFile: libFile);
+    expect(roots.single.path, r'Z:\动漫\正追');
+    expect(client.requested, ['/dav/115/动漫']);
+  });
+
+  test('resolveRoots：电脑根目录正好等于前缀时直接使用该根（番剧直属其下）', () async {
+    const cfg = WebDavConfig(baseUrl: 'http://dav.local/dav/115/动漫/');
+    final client = _FakeDavClient(cfg, {
+      '/dav/115/动漫': [_dir('番剧甲'), _dir('番剧乙')],
+      '/dav/115/动漫/番剧甲': [_file('[Sakurato] 番剧甲 - 01 [1080p].mkv')],
+      '/dav/115/动漫/番剧乙': [_file('番剧乙 第01话.mp4')],
+    });
+    final libFile = p.join(home, 'data', 'library.json');
+    File(libFile).writeAsStringSync(
+      jsonEncode({
+        'shows': [
+          {'root': '动漫', 'dir': r'Z:\动漫\番剧甲', 'tag': '在追'},
+        ],
+      }),
+    );
+    final paths = AppPaths(home);
+    final source = WebDavScanSource(
+      config: cfg,
+      client: client,
+      mappingFile: paths.webDavMapFile,
+    );
+    final roots = await source.resolveRoots(libraryFile: libFile);
+    expect(roots.map((r) => (r.name, r.path, r.tag)).toList(), [
+      ('动漫', r'Z:\动漫', '在追'),
+    ]);
+    expect(WebDavMappingStore(paths.webDavMapFile).read(cfg.baseUrl), r'Z:\动漫');
+
+    final repo = LibraryRepository(
+      paths: paths,
+      settings: SettingsService(home, environment: const {}),
+      offline: true,
+      useIsolate: false,
+      ensureProgressFile: false,
+      aiEnabled: () => false,
+      webDavScanSource: () => source,
+    );
+    addTearDown(repo.dispose);
+    final raw = await repo.scan(mode: 'deep', clock: () => 1700000000000);
+    expect(raw, isNotNull);
+    final shows = (raw!['shows'] as List).cast<Map>();
+    expect(shows.map((s) => s['dir']).toSet(), {r'Z:\动漫\番剧甲', r'Z:\动漫\番剧乙'});
+    expect(shows.every((s) => s['root'] == '动漫'), isTrue);
   });
 
   test('Backend.requestScan：按 WebDAV 解析出的根目录校验单部重扫', () async {

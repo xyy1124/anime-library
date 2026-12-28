@@ -50,6 +50,9 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
       '智能增量：只核对缓存过期的番剧目录，未变化的直接复用，日常推荐；'
       '深度重扫：逐个番剧重新核对目录内容（子目录仅在缓存过期或变化时重新递归），最准但最慢。'
       '只想扫某几部时，展开根目录后勾选番剧。';
+  static const _compactHint =
+      '快速：只扫新增/改名番剧，最快；智能：只核对过期缓存，推荐；深度：逐部重新核对，最准。'
+      '展开根目录可只扫某几部。';
 
   @override
   void initState() {
@@ -200,11 +203,11 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
       ref.read(toastProvider.notifier).show('请至少选择一个扫描目标');
       return;
     }
-    final ok = await requestScanWithToast(
-      ref,
-      {'mode': _mode, 'roots': roots, 'dirs': dirs},
-      rememberPrefs: true,
-    );
+    final ok = await requestScanWithToast(ref, {
+      'mode': _mode,
+      'roots': roots,
+      'dirs': dirs,
+    }, rememberPrefs: true);
     if (ok && mounted) Navigator.of(context).pop();
   }
 
@@ -213,10 +216,49 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
     final archive = context.archive;
     final texts = context.texts;
     final webDav = ref.read(libraryRepositoryProvider).usesWebDavScan;
+    final compact = MediaQuery.sizeOf(context).width < 560;
     final canStart =
         !_loadingRoots &&
         _rootsError == null &&
         (_selectedRoots.isNotEmpty || _selectedDirs.isNotEmpty);
+    final countText =
+        '已选 ${_selectedRoots.length} 个根目录、${_selectedDirs.length} 个番剧目录';
+    final cancelButton = ArchiveButton(
+      label: '取消',
+      variant: ArchiveButtonVariant.ghost,
+      onPressed: () => Navigator.of(context).pop(),
+    );
+    final startButton = ArchiveButton(
+      label: '开始扫描',
+      icon: Symbols.radar_rounded,
+      variant: ArchiveButtonVariant.primary,
+      onPressed: canStart ? () => unawaited(_start()) : null,
+    );
+    final footer = compact
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(countText, style: texts.bodySmall),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(child: cancelButton),
+                  const SizedBox(width: 8),
+                  Expanded(flex: 2, child: startButton),
+                ],
+              ),
+            ],
+          )
+        : Row(
+            children: [
+              Expanded(child: Text(countText, style: texts.bodySmall)),
+              const SizedBox(width: 12),
+              cancelButton,
+              const SizedBox(width: 8),
+              startButton,
+            ],
+          );
     return ArchiveDialog(
       title: '扫描设置',
       eyebrow: 'Scan Settings',
@@ -224,29 +266,7 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
       width: 680,
       maxHeight: 760,
       onClose: () => Navigator.of(context).pop(),
-      footer: Row(
-        children: [
-          Expanded(
-            child: Text(
-              '已选 ${_selectedRoots.length} 个根目录、${_selectedDirs.length} 个番剧目录',
-              style: texts.bodySmall,
-            ),
-          ),
-          const SizedBox(width: 12),
-          ArchiveButton(
-            label: '取消',
-            variant: ArchiveButtonVariant.ghost,
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          const SizedBox(width: 8),
-          ArchiveButton(
-            label: '开始扫描',
-            icon: Symbols.radar_rounded,
-            variant: ArchiveButtonVariant.primary,
-            onPressed: canStart ? () => unawaited(_start()) : null,
-          ),
-        ],
-      ),
+      footer: footer,
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -270,7 +290,10 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
               ],
             ),
             const SizedBox(height: 10),
-            Text(_hint, style: texts.bodySmall?.copyWith(height: 1.6)),
+            Text(
+              compact ? _compactHint : _hint,
+              style: texts.bodySmall?.copyWith(height: compact ? 1.5 : 1.6),
+            ),
             const SizedBox(height: 16),
             if (_loadingRoots)
               Container(
@@ -308,7 +331,9 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
                 decoration: BoxDecoration(
                   color: archive.danger.withValues(alpha: 0.06),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: archive.danger.withValues(alpha: 0.3)),
+                  border: Border.all(
+                    color: archive.danger.withValues(alpha: 0.3),
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -356,10 +381,38 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
   Widget _buildRoot(SettingsRoot root) {
     final archive = context.archive;
     final texts = context.texts;
+    final compact = MediaQuery.sizeOf(context).width < 560;
     final selected = _selectedRoots.contains(root.name);
     final expanded = _expanded.contains(root.id);
     final indeterminate =
         !selected && _selectedDirs.any((d) => _isUnder(root.path, d));
+    final pathText = Text(
+      root.path,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: archiveMonoStyle(size: 11, color: archive.textFaint),
+    );
+    final titleRow = Row(
+      children: [
+        ArchiveCheck(
+          value: selected,
+          indeterminate: indeterminate,
+          onTap: () => _toggleRoot(root),
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            root.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: texts.titleSmall?.copyWith(color: archive.text),
+          ),
+        ),
+        const SizedBox(width: 8),
+        ArchivePill(root.tag.isEmpty ? '正剧' : root.tag),
+        if (!compact) ...[const SizedBox(width: 8), Expanded(child: pathText)],
+      ],
+    );
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
@@ -380,39 +433,20 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
                   onTap: () => _toggleRoot(root),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-                    child: Row(
-                      children: [
-                        ArchiveCheck(
-                          value: selected,
-                          indeterminate: indeterminate,
-                          onTap: () => _toggleRoot(root),
-                        ),
-                        const SizedBox(width: 10),
-                        Flexible(
-                          child: Text(
-                            root.name,
-                            style: texts.titleSmall?.copyWith(
-                              color: archive.text,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        ArchivePill(root.tag.isEmpty ? '正剧' : root.tag),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            root.path,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: archiveMonoStyle(
-                              size: 11,
-                              color: archive.textFaint,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: compact
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              titleRow,
+                              const SizedBox(height: 6),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 30),
+                                child: pathText,
+                              ),
+                            ],
+                          )
+                        : titleRow,
                   ),
                 ),
               ),
@@ -429,7 +463,9 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
           ),
           if (expanded)
             Padding(
-              padding: const EdgeInsets.fromLTRB(40, 0, 14, 10),
+              padding: compact
+                  ? const EdgeInsets.fromLTRB(28, 0, 10, 10)
+                  : const EdgeInsets.fromLTRB(40, 0, 14, 10),
               child: _buildChildren(root, selected),
             ),
         ],
@@ -475,7 +511,8 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
               child: Row(
                 children: [
                   ArchiveCheck(
-                    value: rootSelected ||
+                    value:
+                        rootSelected ||
                         _selectedDirs.contains(_childPath(root.path, name)),
                     onTap: () => _toggleChild(root, name),
                   ),

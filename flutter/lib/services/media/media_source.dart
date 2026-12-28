@@ -57,14 +57,36 @@ class FileMediaSource implements MediaSource {
 
 /// WebDAV 媒体源：Android 端不挂载本地目录，直接把 PC 扫描出的路径映射为 WebDAV URL。
 ///
-/// 映射规则：去掉盘符（`Z:\`）后的相对路径追加到 WebDAV 地址后，
-/// 即 WebDAV 的基地址应指向电脑媒体根目录（例如 `Z:\`）对应的位置。
+/// 若配置了虚拟目录前缀（手动覆盖或扫描时自动识别并写入 `webdav-map.json`），
+/// 则先剥离该前缀（如 `Z:\动漫`），再把剩余相对路径追加到 WebDAV 地址后；
+/// 未配置前缀时沿用旧规则：直接去掉盘符（`Z:\`）后追加。
 class WebDavMediaSource implements MediaSource {
-  WebDavMediaSource({required this.config, WebDavClient? client})
-    : client = client ?? WebDavClient(config: config);
+  WebDavMediaSource({
+    required this.config,
+    WebDavClient? client,
+    String? virtualRoot,
+    this.mappingFile,
+  }) : client = client ?? WebDavClient(config: config),
+       _explicitVirtualRoot = virtualRoot == null
+           ? null
+           : WebDavConfig.normalizeVirtualRoot(virtualRoot);
 
   final WebDavConfig config;
   final WebDavClient client;
+  final String? mappingFile;
+  final String? _explicitVirtualRoot;
+
+  /// 当前生效的虚拟目录前缀：显式参数 > 手动配置 > 自动识别映射文件。
+  String? get virtualRoot {
+    final explicit = _explicitVirtualRoot;
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    final manual = WebDavConfig.normalizeVirtualRoot(config.virtualRoot);
+    if (manual.isNotEmpty) return manual;
+    if (mappingFile != null) {
+      return WebDavMappingStore(mappingFile!).read(config.baseUrl);
+    }
+    return null;
+  }
 
   static const List<String> subtitleExts = [
     '.ass',
@@ -84,6 +106,10 @@ class WebDavMediaSource implements MediaSource {
       return '尚未配置 WebDAV 媒体源，请在「设置 → WebDAV 媒体源」填写局域网地址';
     }
     if (_relativeSegments(libraryPath).isEmpty) {
+      final root = virtualRoot;
+      if (root != null && root.isNotEmpty) {
+        return '路径不在当前 WebDAV 映射目录 $root 下：$libraryPath';
+      }
       return '无法映射到 WebDAV 路径：$libraryPath';
     }
     return null;
@@ -92,7 +118,18 @@ class WebDavMediaSource implements MediaSource {
   List<String> _relativeSegments(String windowsPath) {
     var raw = windowsPath.trim().replaceAll('\\', '/');
     if (raw.startsWith('//')) raw = raw.substring(2);
-    raw = raw.replaceFirst(RegExp(r'^[A-Za-z]:'), '');
+    final root = virtualRoot;
+    if (root != null && root.isNotEmpty) {
+      final rootPath = root.replaceAll('\\', '/');
+      final lowerRaw = raw.toLowerCase();
+      final lowerRoot = rootPath.toLowerCase();
+      if (lowerRaw == lowerRoot) return const [];
+      final base = lowerRoot.endsWith('/') ? lowerRoot : '$lowerRoot/';
+      if (!lowerRaw.startsWith(base)) return const [];
+      raw = raw.substring(rootPath.length);
+    } else {
+      raw = raw.replaceFirst(RegExp(r'^[A-Za-z]:'), '');
+    }
     return raw.split('/').where((s) => s.isNotEmpty).toList();
   }
 

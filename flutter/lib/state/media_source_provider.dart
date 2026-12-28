@@ -22,6 +22,7 @@ class WebDavConfigNotifier extends Notifier<WebDavConfig> {
   void save(WebDavConfig config) {
     final normalized = config.copyWith(
       baseUrl: WebDavConfig.normalizeBaseUrl(config.baseUrl),
+      virtualRoot: WebDavConfig.normalizeVirtualRoot(config.virtualRoot),
     );
     ref.read(webDavConfigStoreProvider).saveSync(normalized);
     state = normalized;
@@ -40,8 +41,7 @@ final webDavConnectionsProvider =
     );
 
 class WebDavConnectionsNotifier extends Notifier<WebDavConnectionsState> {
-  WebDavConnectionsStore get _store =>
-      ref.read(webDavConnectionsStoreProvider);
+  WebDavConnectionsStore get _store => ref.read(webDavConnectionsStoreProvider);
 
   @override
   WebDavConnectionsState build() {
@@ -81,7 +81,9 @@ class WebDavConnectionsNotifier extends Notifier<WebDavConnectionsState> {
           ]
         : [...state.connections, connection];
     final activeId =
-        (makeActive || state.activeId == null || state.activeId == connection.id)
+        (makeActive ||
+            state.activeId == null ||
+            state.activeId == connection.id)
         ? connection.id
         : state.activeId;
     _commit(WebDavConnectionsState(connections: list, activeId: activeId));
@@ -102,7 +104,10 @@ final mobileUiProvider = Provider<bool>((ref) => isMobilePlatform);
 final mediaSourceProvider = Provider<MediaSource>((ref) {
   if (isMobilePlatform) {
     final config = ref.watch(webDavConfigProvider);
-    return WebDavMediaSource(config: config);
+    return WebDavMediaSource(
+      config: config,
+      mappingFile: ref.watch(appPathsProvider).webDavMapFile,
+    );
   }
   return const FileMediaSource();
 });

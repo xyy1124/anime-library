@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/sync_config.dart';
 import '../../core/webdav_connections.dart';
 import '../../services/media/webdav_client.dart';
 import '../../state/media_source_provider.dart';
@@ -101,9 +102,8 @@ class _WebDavSettingsPanelState extends ConsumerState<WebDavSettingsPanel> {
       _messageError = false;
     });
     try {
-      final effective = await WebDavClient(
-        config: conn.toConfig(),
-      ).testConnection();
+      final effective = await WebDavClient(config: conn.toConfig())
+          .testConnection();
       if (!mounted) return;
       final uri = Uri.tryParse(effective);
       var updated = conn;
@@ -111,7 +111,9 @@ class _WebDavSettingsPanelState extends ConsumerState<WebDavSettingsPanel> {
         final effPath = WebDavConnection.displayPath(uri);
         final effHttps = uri.scheme == 'https';
         final effPort = uri.hasPort ? uri.port : 0;
-        if (effPath != conn.path || effHttps != conn.https || effPort != conn.port) {
+        if (effPath != conn.path ||
+            effHttps != conn.https ||
+            effPort != conn.port) {
           updated = conn.copyWith(
             path: effPath,
             https: effHttps,
@@ -271,7 +273,9 @@ class _EmptyConnections extends StatelessWidget {
               children: [
                 Text(
                   '还没有保存 WebDAV 连接',
-                  style: texts.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  style: texts.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 const SizedBox(height: 3),
                 Text(
@@ -309,9 +313,7 @@ class _ConnectionTile extends StatelessWidget {
     final texts = context.texts;
     final meta = conn.anonymous
         ? '匿名/访客访问'
-        : (conn.username.trim().isEmpty
-              ? '未填写用户名'
-              : conn.username.trim());
+        : (conn.username.trim().isEmpty ? '未填写用户名' : conn.username.trim());
     return GestureDetector(
       key: ValueKey('webdav-conn-${conn.id}'),
       behavior: HitTestBehavior.opaque,
@@ -446,6 +448,7 @@ class _ConnectionEditorSheetState
   final _path = TextEditingController();
   final _username = TextEditingController();
   final _password = TextEditingController();
+  final _virtualRoot = TextEditingController();
 
   bool _anonymous = false;
   bool _https = false;
@@ -465,6 +468,7 @@ class _ConnectionEditorSheetState
     _path.text = c?.path ?? WebDavConnection.defaultPath;
     _username.text = c?.username ?? '';
     _password.text = c?.password ?? '';
+    _virtualRoot.text = c?.virtualRoot ?? '';
     _anonymous = c?.anonymous ?? false;
     _https = c?.https ?? false;
     _allowSelfSigned = c?.allowSelfSigned ?? true;
@@ -478,6 +482,7 @@ class _ConnectionEditorSheetState
     _path.dispose();
     _username.dispose();
     _password.dispose();
+    _virtualRoot.dispose();
     super.dispose();
   }
 
@@ -517,6 +522,15 @@ class _ConnectionEditorSheetState
     var path = _path.text.trim().replaceAll('\\', '/');
     if (path.isEmpty) path = '/';
     if (!path.startsWith('/')) path = '/$path';
+    final virtualRaw = _virtualRoot.text.trim();
+    final virtual = WebDavConfig.normalizeVirtualRoot(virtualRaw);
+    if (virtualRaw.isNotEmpty && virtual.isEmpty) {
+      setState(() {
+        _message = '对应电脑目录需形如 Z:\\动漫（留空自动识别）';
+        _messageError = true;
+      });
+      return null;
+    }
     final name = _name.text.trim();
     final id =
         widget.initial?.id ?? 'c${DateTime.now().microsecondsSinceEpoch}';
@@ -531,6 +545,7 @@ class _ConnectionEditorSheetState
       password: _password.text,
       https: _https,
       allowSelfSigned: _allowSelfSigned,
+      virtualRoot: virtual,
     );
   }
 
@@ -545,9 +560,8 @@ class _ConnectionEditorSheetState
       _messageError = false;
     });
     try {
-      final effective = await WebDavClient(
-        config: candidate.toConfig(),
-      ).testConnection();
+      final effective = await WebDavClient(config: candidate.toConfig())
+          .testConnection();
       if (!mounted) return;
       final uri = Uri.tryParse(effective);
       var changed = false;
@@ -633,11 +647,10 @@ class _ConnectionEditorSheetState
     final isNew = widget.initial == null;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final screenHeight = MediaQuery.sizeOf(context).height;
-    final maxHeight = (screenHeight - (widget.asDialog ? 0 : bottomInset)) *
+    final maxHeight =
+        (screenHeight - (widget.asDialog ? 0 : bottomInset)) *
         (widget.asDialog ? 0.86 : 0.94);
-    final subtitle = _name.text.trim().isEmpty
-        ? 'WebDAV'
-        : _name.text.trim();
+    final subtitle = _name.text.trim().isEmpty ? 'WebDAV' : _name.text.trim();
 
     final sheet = Container(
       key: const ValueKey('webdav-editor'),
@@ -737,9 +750,7 @@ class _ConnectionEditorSheetState
                     const SizedBox(height: 16),
                     Text('协议', style: _groupLabelStyle(archive)),
                     const SizedBox(height: 7),
-                    _ProtocolSelector(
-                      onUnsupported: _unsupportedProtocol,
-                    ),
+                    _ProtocolSelector(onUnsupported: _unsupportedProtocol),
                     const SizedBox(height: 12),
                     _EditorSection(
                       child: Column(
@@ -787,6 +798,16 @@ class _ConnectionEditorSheetState
                               ),
                             ],
                           ),
+                          const SizedBox(height: 8),
+                          _FieldBox(
+                            fieldKey: const ValueKey(
+                              'webdav-field-virtualroot',
+                            ),
+                            icon: Symbols.link_rounded,
+                            label: '对应电脑目录（可选）',
+                            hint: '留空自动识别，如 Z:\\动漫',
+                            controller: _virtualRoot,
+                          ),
                         ],
                       ),
                     ),
@@ -797,7 +818,9 @@ class _ConnectionEditorSheetState
                           _SwitchRow(
                             icon: Symbols.block_rounded,
                             label: '匿名/访客访问',
-                            switchKey: const ValueKey('webdav-switch-anonymous'),
+                            switchKey: const ValueKey(
+                              'webdav-switch-anonymous',
+                            ),
                             value: _anonymous,
                             onChanged: (v) => setState(() => _anonymous = v),
                           ),

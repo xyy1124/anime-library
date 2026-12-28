@@ -49,50 +49,55 @@ Future<void> _runCoverTask(Ref ref, LibraryRepository repo) async {
 /// 文库仓库：缓存构建结果、监听数据文件、驱动扫描与扫描后的后台任务。
 final Provider<LibraryRepository> libraryRepositoryProvider =
     Provider<LibraryRepository>((ref) {
-  final repo = LibraryRepository(
-    paths: ref.watch(appPathsProvider),
-    settings: ref.watch(settingsServiceProvider),
-    aiEnabled: () => ref.read(backendProvider).ai.enabled,
-    onBackgroundError: (label, error) {
-      debugPrint('[repo] $label：$error');
-    },
-    webDavScanSource: () {
-      if (!ref.read(mobileUiProvider)) return null;
-      return WebDavScanSource(config: ref.read(webDavConfigProvider));
-    },
-  );
+      final repo = LibraryRepository(
+        paths: ref.watch(appPathsProvider),
+        settings: ref.watch(settingsServiceProvider),
+        aiEnabled: () => ref.read(backendProvider).ai.enabled,
+        onBackgroundError: (label, error) {
+          debugPrint('[repo] $label：$error');
+        },
+        webDavScanSource: () {
+          if (!ref.read(mobileUiProvider)) return null;
+          return WebDavScanSource(
+            config: ref.read(webDavConfigProvider),
+            mappingFile: ref.read(appPathsProvider).webDavMapFile,
+          );
+        },
+      );
 
-  // 进度文件变化后（约 20 秒防抖）自动同步 Bangumi 收藏状态。
-  repo.autoSyncHook = () async {
-    final backend = ref.read(backendProvider);
-    final r = await backend.autoSyncBangumi();
-    final pushed = r.body['pushed'];
-    if (r.ok && r.body['ok'] == true && pushed is num && pushed > 0) {
-      ref.read(toastProvider.notifier).show('已按最新时间同步 $pushed 部番的 Bangumi 状态');
-      await _refreshLibrary(ref);
-    }
-  };
+      // 进度文件变化后（约 20 秒防抖）自动同步 Bangumi 收藏状态。
+      repo.autoSyncHook = () async {
+        final backend = ref.read(backendProvider);
+        final r = await backend.autoSyncBangumi();
+        final pushed = r.body['pushed'];
+        if (r.ok && r.body['ok'] == true && pushed is num && pushed > 0) {
+          ref
+              .read(toastProvider.notifier)
+              .show('已按最新时间同步 $pushed 部番的 Bangumi 状态');
+          await _refreshLibrary(ref);
+        }
+      };
 
-  // 扫描后的后台任务（与旧版 scanLibrary 末尾的 setTimeout 一一对应）。
-  // 每次都执行封面/元数据任务：pending-only 过滤让全部已匹配时几乎零开销，
-  // 同时让重扫可以重试上次失败/标记 noresult 的条目。
-  repo.addPostScanTask(const Duration(milliseconds: 200), () async {
-    await _runCoverTask(ref, repo);
-  });
-  repo.addPostScanTask(const Duration(milliseconds: 1200), () async {
-    await ref.read(backendProvider).match.matchSplitShows();
-  });
-  repo.addPostScanTask(const Duration(milliseconds: 4500), () async {
-    final backend = ref.read(backendProvider);
-    if (!backend.ai.enabled) return;
-    await backend.aiPasses.aiClassifyPass(limit: _aiClassifyLimit());
-  });
+      // 扫描后的后台任务（与旧版 scanLibrary 末尾的 setTimeout 一一对应）。
+      // 每次都执行封面/元数据任务：pending-only 过滤让全部已匹配时几乎零开销，
+      // 同时让重扫可以重试上次失败/标记 noresult 的条目。
+      repo.addPostScanTask(const Duration(milliseconds: 200), () async {
+        await _runCoverTask(ref, repo);
+      });
+      repo.addPostScanTask(const Duration(milliseconds: 1200), () async {
+        await ref.read(backendProvider).match.matchSplitShows();
+      });
+      repo.addPostScanTask(const Duration(milliseconds: 4500), () async {
+        final backend = ref.read(backendProvider);
+        if (!backend.ai.enabled) return;
+        await backend.aiPasses.aiClassifyPass(limit: _aiClassifyLimit());
+      });
 
-  ref.onDispose(() {
-    unawaited(repo.dispose());
-  });
-  return repo;
-});
+      ref.onDispose(() {
+        unawaited(repo.dispose());
+      });
+      return repo;
+    });
 
 /// 当前文库数据。首次加载后订阅仓库事件做静默刷新（不闪加载态）。
 final libraryDataProvider =

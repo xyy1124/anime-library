@@ -139,6 +139,43 @@ void main() {
       expect(bad.port, 0);
       expect(bad.path, '/dav/');
     });
+
+    test('virtualRoot：规范化、JSON 往返与旧配置迁移', () {
+      const c = WebDavConnection(
+        id: 'c1',
+        name: 'openlist',
+        host: '192.168.1.200',
+        port: 5288,
+        path: '/dav/115/动漫/',
+        virtualRoot: r'z:/动漫/',
+      );
+      expect(c.toConfig().virtualRoot, r'Z:\动漫');
+      final back = WebDavConnection.fromJson(
+        jsonDecode(jsonEncode(c.toJson())) as Map<String, dynamic>,
+      );
+      expect(back.virtualRoot, r'Z:\动漫');
+      expect(c.copyWith(virtualRoot: '').virtualRoot, '');
+      final migrated = WebDavConnection.fromConfig(
+        const WebDavConfig(
+          baseUrl: 'http://192.168.1.200:5288/dav/115/动漫/',
+          virtualRoot: r'Z:\动漫',
+        ),
+        id: 'default',
+      );
+      expect(migrated.virtualRoot, r'Z:\动漫');
+      expect(
+        WebDavConnection.fromJson({'id': 'x', 'host': 'h'}).virtualRoot,
+        '',
+      );
+      expect(
+        WebDavConnection.fromJson({
+          'id': 'x',
+          'host': 'h',
+          'virtualRoot': 'bad',
+        }).virtualRoot,
+        '',
+      );
+    });
   });
 
   group('WebDavConnectionsStore', () {
@@ -245,6 +282,7 @@ void main() {
           username: '',
           password: '',
           allowSelfSigned: true,
+          virtualRoot: r'Z:\动漫',
         ),
       );
       final map =
@@ -253,6 +291,44 @@ void main() {
       expect(map['activeId'], 'remote');
       expect((map['connections'] as List), hasLength(2));
       expect(map['baseUrl'], 'http://192.168.1.2:5005/dav/');
+      expect(map['virtualRoot'], r'Z:\动漫');
+      expect(WebDavConfigStore(file).load().virtualRoot, r'Z:\动漫');
+    });
+
+    test('多连接保存并保留各连接的 virtualRoot', () {
+      final store = WebDavConnectionsStore(file);
+      const lan = WebDavConnection(
+        id: 'lan',
+        name: '家里',
+        host: '192.168.1.200',
+        port: 5288,
+        path: '/dav/115/动漫/',
+        virtualRoot: r'Z:\动漫',
+      );
+      const remote = WebDavConnection(
+        id: 'remote',
+        name: '外出',
+        host: '192.168.1.100',
+        port: 5244,
+        path: '/dav/115/',
+      );
+      store.save(
+        const WebDavConnectionsState(
+          connections: [lan, remote],
+          activeId: 'lan',
+        ),
+      );
+      final reloaded = store.load();
+      expect(reloaded.connections.first.virtualRoot, r'Z:\动漫');
+      expect(reloaded.connections.last.virtualRoot, '');
+      expect(WebDavConfigStore(file).load().virtualRoot, r'Z:\动漫');
+      store.save(
+        const WebDavConnectionsState(
+          connections: [lan, remote],
+          activeId: 'remote',
+        ),
+      );
+      expect(WebDavConfigStore(file).load().virtualRoot, '');
     });
 
     test('旧版匿名配置（无用户名密码）迁移为匿名访问', () {

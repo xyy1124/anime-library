@@ -17,6 +17,7 @@ class AppPaths {
   String get uiPrefsFile => p.join(dataDir, 'ui-prefs.json');
   String get syncFile => p.join(dataDir, 'sync.json');
   String get webDavFile => p.join(dataDir, 'webdav.json');
+  String get webDavMapFile => p.join(dataDir, 'webdav-map.json');
   String get settingsFile => p.join(dataDir, 'settings.json');
   String get libraryFile => p.join(dataDir, 'library.json');
   String get metaFile => p.join(dataDir, 'meta.json');

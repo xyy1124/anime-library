@@ -5,6 +5,7 @@ import 'package:anime_library/core/sync_config.dart';
 import 'package:anime_library/services/media/media_source.dart';
 import 'package:anime_library/services/media/webdav_client.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 class _FakeDavClient extends WebDavClient {
   _FakeDavClient(WebDavConfig config) : super(config: config);
@@ -125,8 +126,7 @@ void main() {
 
     test('testConnection：OpenList 网页根地址自动补 /dav/，缺协议头可连接', () async {
       final seen = <String>[];
-      final expectedAuth =
-          'Basic ${base64Encode(utf8.encode('admin:pass'))}';
+      final expectedAuth = 'Basic ${base64Encode(utf8.encode('admin:pass'))}';
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(server.close);
       server.listen((req) async {
@@ -138,7 +138,10 @@ void main() {
           req.response.statusCode = 401;
         } else {
           req.response.statusCode = 207;
-          req.response.headers.set('content-type', 'application/xml; charset=utf-8');
+          req.response.headers.set(
+            'content-type',
+            'application/xml; charset=utf-8',
+          );
           req.response.write(
             '<?xml version="1.0" encoding="utf-8"?>'
             '<D:multistatus xmlns:D="DAV:"><D:response>'
@@ -169,11 +172,7 @@ void main() {
       expect(await c2.testConnection(), '$root/dav/');
 
       final c3 = WebDavClient(
-        config: WebDavConfig(
-          baseUrl: root,
-          username: 'admin',
-          password: 'bad',
-        ),
+        config: WebDavConfig(baseUrl: root, username: 'admin', password: 'bad'),
       );
       await expectLater(
         c3.testConnection(),
@@ -244,7 +243,9 @@ void main() {
       );
       expect(entries.single.name, 'video.mkv');
       expect(
-        seen.where((s) => s.startsWith('PROPFIND')).every((s) => s.endsWith('auth=true')),
+        seen
+            .where((s) => s.startsWith('PROPFIND'))
+            .every((s) => s.endsWith('auth=true')),
         isTrue,
       );
     });
@@ -285,6 +286,67 @@ void main() {
       final source = WebDavMediaSource(config: const WebDavConfig());
       expect(source.canOpen(r'Z:\a.mkv'), isFalse);
       expect(source.missingReason(r'Z:\a.mkv'), contains('WebDAV'));
+    });
+
+    test('虚拟目录前缀：手动配置优先于自动映射文件，路径越界可识别', () {
+      final tmp = Directory.systemTemp.createTempSync('anime_webdav_map_');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final mapFile = p.join(tmp.path, 'webdav-map.json');
+      const base = 'http://192.168.1.10:5005/dav/115/动漫/';
+      expect(WebDavConfig.normalizeVirtualRoot('z:/动漫/'), r'Z:\动漫');
+      expect(WebDavConfig.normalizeVirtualRoot(r'Z:\'), r'Z:\');
+      expect(WebDavConfig.normalizeVirtualRoot('动漫'), '');
+      expect(WebDavConfig.normalizeVirtualRoot(r'Z:\a\..\b'), '');
+
+      final store = WebDavMappingStore(mapFile);
+      store.write(base, r'Z:\动漫');
+      expect(store.read(base), r'Z:\动漫');
+      expect(store.read('http://192.168.1.10:5005/dav/115/动漫'), r'Z:\动漫');
+      // 盘符根与旧行为等价，不写入映射。
+      store.write(base, r'Z:\');
+      expect(store.read(base), isNull);
+
+      store.write(base, r'Z:\动漫');
+      final auto = WebDavMediaSource(
+        config: const WebDavConfig(baseUrl: base),
+        mappingFile: mapFile,
+      );
+      expect(auto.virtualRoot, r'Z:\动漫');
+      final uri = auto.mapLibraryPath(r'Z:\动漫\正追\番剧甲\EP01.mkv');
+      expect(uri.pathSegments, ['dav', '115', '动漫', '正追', '番剧甲', 'EP01.mkv']);
+      expect(auto.canOpen(r'z:\动漫\正追\番剧甲\EP01.mkv'), isTrue);
+      expect(auto.canOpen(r'Z:\其他\番剧甲\EP01.mkv'), isFalse);
+      expect(auto.missingReason(r'Z:\其他\番剧甲\EP01.mkv'), contains(r'Z:\动漫'));
+
+      final manual = WebDavMediaSource(
+        config: const WebDavConfig(baseUrl: base, virtualRoot: r'Z:\自定义'),
+        mappingFile: mapFile,
+      );
+      expect(manual.virtualRoot, r'Z:\自定义');
+      expect(manual.mapLibraryPath(r'Z:\自定义\番剧甲\EP01.mkv').pathSegments, [
+        'dav',
+        '115',
+        '动漫',
+        '番剧甲',
+        'EP01.mkv',
+      ]);
+
+      final explicit = WebDavMediaSource(
+        config: const WebDavConfig(baseUrl: base, virtualRoot: r'Z:\自定义'),
+        virtualRoot: r'Z:\动漫',
+      );
+      expect(explicit.virtualRoot, r'Z:\动漫');
+      expect(explicit.mapLibraryPath(r'Z:\动漫\番剧甲\EP01.mkv').pathSegments, [
+        'dav',
+        '115',
+        '动漫',
+        '番剧甲',
+        'EP01.mkv',
+      ]);
     });
 
     test('字幕文件名匹配分级', () {

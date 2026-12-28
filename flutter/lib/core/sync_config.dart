@@ -263,15 +263,40 @@ class WebDavConfig {
     this.username = '',
     this.password = '',
     this.allowSelfSigned = true,
+    this.virtualRoot = '',
   });
 
-  /// 对应电脑媒体根目录（如 `Z:\`）的 WebDAV 地址。
+  /// WebDAV 地址；不一定是电脑媒体根目录，可通过 [virtualRoot] 指定对应关系。
   final String baseUrl;
   final String username;
   final String password;
   final bool allowSelfSigned;
 
+  /// 可选的电脑端虚拟目录前缀（如 `Z:\动漫`）；留空时自动识别。
+  final String virtualRoot;
+
   bool get isConfigured => baseUrl.trim().isNotEmpty;
+
+  /// 规范化虚拟目录前缀：统一反斜杠/盘符大小写；空串或非法格式返回空串。
+  static String normalizeVirtualRoot(String raw) {
+    var v = raw.trim().replaceAll('/', '\\');
+    if (v.isEmpty) return '';
+    while (v.length > 2 && v.endsWith('\\')) {
+      if (RegExp(r'^[A-Za-z]:\\$').hasMatch(v)) break;
+      v = v.substring(0, v.length - 1);
+    }
+    final m = RegExp(r'^([A-Za-z]):(.*)$').firstMatch(v);
+    if (m == null) return '';
+    final drive = m.group(1)!.toUpperCase();
+    final rest = m.group(2)!;
+    final segs = rest
+        .split(RegExp(r'\\+'))
+        .where((s) => s.isNotEmpty && s != '.')
+        .toList();
+    if (segs.any((s) => s == '..')) return '';
+    if (segs.isEmpty) return '$drive:\\';
+    return '$drive:\\${segs.join('\\')}';
+  }
 
   /// 规范化 WebDAV 地址：去掉首尾空白/零宽字符；缺协议头时补 `http://`
   /// （如 `192.168.1.10:5288/dav` → `http://192.168.1.10:5288/dav`）。
@@ -310,6 +335,9 @@ class WebDavConfig {
     allowSelfSigned: json['allowSelfSigned'] is bool
         ? json['allowSelfSigned'] as bool
         : true,
+    virtualRoot: normalizeVirtualRoot(
+      json['virtualRoot'] is String ? json['virtualRoot'] as String : '',
+    ),
   );
 
   Map<String, dynamic> toJson() => {
@@ -318,6 +346,7 @@ class WebDavConfig {
     'username': username,
     'password': password,
     'allowSelfSigned': allowSelfSigned,
+    'virtualRoot': normalizeVirtualRoot(virtualRoot),
   };
 
   WebDavConfig copyWith({
@@ -325,11 +354,13 @@ class WebDavConfig {
     String? username,
     String? password,
     bool? allowSelfSigned,
+    String? virtualRoot,
   }) => WebDavConfig(
     baseUrl: baseUrl ?? this.baseUrl,
     username: username ?? this.username,
     password: password ?? this.password,
     allowSelfSigned: allowSelfSigned ?? this.allowSelfSigned,
+    virtualRoot: virtualRoot ?? this.virtualRoot,
   );
 }
 
@@ -369,4 +400,70 @@ class WebDavConfigStore {
     );
     temp.renameSync(file);
   }
+}
+
+/// 自动识别出的「WebDAV 地址 → 电脑虚拟目录前缀」映射，保存在本地
+/// `data/webdav-map.json`，不参与 S3 同步。
+class WebDavMappingStore {
+  WebDavMappingStore(this.file);
+
+  final String file;
+
+  static String _key(String baseUrl) {
+    final normalized = WebDavConfig.normalizeBaseUrl(baseUrl);
+    return normalized.replaceFirst(RegExp(r'/+$'), '');
+  }
+
+  Map<String, String> _readAll() {
+    try {
+      final decoded = jsonDecode(File(file).readAsStringSync());
+      if (decoded is Map && decoded['mappings'] is Map) {
+        final out = <String, String>{};
+        (decoded['mappings'] as Map).forEach((key, value) {
+          if (key is String && value is String) {
+            final norm = WebDavConfig.normalizeVirtualRoot(value);
+            if (key.trim().isNotEmpty && norm.isNotEmpty) out[key] = norm;
+          }
+        });
+        return out;
+      }
+    } catch (_) {}
+    return <String, String>{};
+  }
+
+  void _writeAll(Map<String, String> mappings) {
+    final target = File(file);
+    target.parent.createSync(recursive: true);
+    final temp = File('$file.tmp-$pid');
+    temp.writeAsStringSync(
+      const JsonEncoder.withIndent('  ')
+          .convert({'version': 1, 'mappings': mappings}),
+      flush: true,
+    );
+    temp.renameSync(file);
+  }
+
+  String? read(String baseUrl) {
+    final key = _key(baseUrl);
+    if (key.isEmpty) return null;
+    return _readAll()[key];
+  }
+
+  /// 保存映射；空前缀或盘符根（`Z:\`，与旧行为等价）会清除已保存的映射。
+  void write(String baseUrl, String virtualRoot) {
+    final key = _key(baseUrl);
+    if (key.isEmpty) return;
+    final normalized = WebDavConfig.normalizeVirtualRoot(virtualRoot);
+    final mappings = _readAll();
+    final rootOnly = RegExp(r'^[A-Za-z]:\\$').hasMatch(normalized);
+    if (normalized.isEmpty || rootOnly) {
+      if (mappings.remove(key) != null) _writeAll(mappings);
+      return;
+    }
+    if (mappings[key] == normalized) return;
+    mappings[key] = normalized;
+    _writeAll(mappings);
+  }
+
+  void clear(String baseUrl) => write(baseUrl, '');
 }

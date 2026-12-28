@@ -340,12 +340,21 @@ void main() {
     await enterField('webdav-field-host', '192.168.1.200');
     await enterField('webdav-field-port', '5288');
     await enterField('webdav-field-path', '/dav/115/动漫/');
+    await enterField('webdav-field-virtualroot', 'Z:/动漫/');
     await tester.ensureVisible(saveButton);
     await tester.pumpAndSettle();
     await tester.tap(saveButton);
     await tester.pumpAndSettle();
     savedDav = readDav();
     expect(savedDav['baseUrl'], 'http://192.168.1.200:5288/dav/115/动漫/');
+    expect(savedDav['virtualRoot'], r'Z:\动漫');
+    expect(
+      ((savedDav['connections'] as List).cast<Map>()).firstWhere(
+        (c) => c['id'] == savedDav['activeId'],
+      )['virtualRoot'],
+      r'Z:\动漫',
+    );
+    expect(app.container.read(webDavConfigProvider).virtualRoot, r'Z:\动漫');
     expect(savedDav['username'], 'davuser');
     expect(savedDav['password'], 'davpass');
     expect((savedDav['connections'] as List), hasLength(2));
@@ -934,10 +943,7 @@ void main() {
     await tester.dragFrom(const Offset(80, 200), const Offset(0, 500));
     await tester.pump();
     expect(controls.brightnessSets.last, 0.0);
-    expect(
-      tester.widget<Text>(osdText).data,
-      '0%',
-    );
+    expect(tester.widget<Text>(osdText).data, '0%');
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pump();
     expect(tester.takeException(), isNull);

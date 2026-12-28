@@ -19,6 +19,7 @@ class WebDavConnection {
     this.password = '',
     this.https = false,
     this.allowSelfSigned = true,
+    this.virtualRoot = '',
   });
 
   final String id;
@@ -34,6 +35,9 @@ class WebDavConnection {
   final String password;
   final bool https;
   final bool allowSelfSigned;
+
+  /// 可选的电脑端虚拟目录前缀（如 `Z:\动漫`）；留空时自动识别。
+  final String virtualRoot;
 
   static const String defaultProtocol = 'webdav';
   static const String defaultPath = '/dav/';
@@ -64,6 +68,7 @@ class WebDavConnection {
     username: anonymous ? '' : username.trim(),
     password: anonymous ? '' : password,
     allowSelfSigned: allowSelfSigned,
+    virtualRoot: WebDavConfig.normalizeVirtualRoot(virtualRoot),
   );
 
   WebDavConnection copyWith({
@@ -78,6 +83,7 @@ class WebDavConnection {
     String? password,
     bool? https,
     bool? allowSelfSigned,
+    String? virtualRoot,
   }) => WebDavConnection(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -90,6 +96,7 @@ class WebDavConnection {
     password: password ?? this.password,
     https: https ?? this.https,
     allowSelfSigned: allowSelfSigned ?? this.allowSelfSigned,
+    virtualRoot: virtualRoot ?? this.virtualRoot,
   );
 
   Map<String, dynamic> toJson() => {
@@ -104,6 +111,7 @@ class WebDavConnection {
     'password': password,
     'https': https,
     'allowSelfSigned': allowSelfSigned,
+    'virtualRoot': WebDavConfig.normalizeVirtualRoot(virtualRoot),
   };
 
   factory WebDavConnection.fromJson(Map<String, dynamic> json) {
@@ -133,6 +141,9 @@ class WebDavConnection {
       allowSelfSigned: json['allowSelfSigned'] is bool
           ? json['allowSelfSigned'] as bool
           : true,
+      virtualRoot: WebDavConfig.normalizeVirtualRoot(
+        json['virtualRoot'] is String ? json['virtualRoot'] as String : '',
+      ),
     );
   }
 
@@ -168,6 +179,7 @@ class WebDavConnection {
       password: cfg.password,
       https: https,
       allowSelfSigned: cfg.allowSelfSigned,
+      virtualRoot: cfg.virtualRoot,
     );
   }
 
@@ -248,9 +260,7 @@ class WebDavConnectionsStore {
     if (rawList is List) {
       for (final item in rawList) {
         if (item is! Map) continue;
-        final conn = WebDavConnection.fromJson(
-          Map<String, dynamic>.from(item),
-        );
+        final conn = WebDavConnection.fromJson(Map<String, dynamic>.from(item));
         if (conn.id.isEmpty || conn.host.isEmpty) continue;
         list.add(conn);
       }
@@ -289,6 +299,7 @@ class WebDavConnectionsStore {
       'username': cfg.username,
       'password': cfg.password,
       'allowSelfSigned': cfg.allowSelfSigned,
+      'virtualRoot': cfg.virtualRoot,
       'activeId': state.activeId,
       'connections': [for (final c in state.connections) c.toJson()],
     };

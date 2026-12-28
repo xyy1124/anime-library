@@ -147,8 +147,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         LayoutBuilder(
           builder: (context, constraints) {
             final narrow = constraints.maxWidth < 700;
-            final phone = mobile &&
-                MediaQuery.sizeOf(context).shortestSide < 600;
+            final phone =
+                mobile && MediaQuery.sizeOf(context).shortestSide < 600;
             final side = narrow
                 ? (phone ? 14.0 : 20.0)
                 : (constraints.maxWidth > 1512
@@ -522,9 +522,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         sliver: SliverLayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.crossAxisExtent;
-            final n = ((width + 18) / (minTileWidth + 18))
-                .floor()
-                .clamp(2, 9);
+            final n = ((width + 18) / (minTileWidth + 18)).floor().clamp(2, 9);
             final tileWidth = (width - 18 * (n - 1)) / n;
             final extent = tileWidth * 1.5 + 98;
             return SliverGrid(
@@ -651,7 +649,13 @@ class _Header extends ConsumerWidget {
       ],
     );
     final chip = _BgmStatusChip(bangumi: data?.bangumi);
+    final rescan = _RescanControls(
+      scanning: scan.scanning,
+      lastMode: lastMode,
+      onOpenDialog: onOpenScanDialog,
+    );
     final actionButtons = <Widget>[
+      if (narrow && mobile) rescan,
       ArchiveIconButton(
         icon: Symbols.palette_rounded,
         tooltip: '切换配色（当前：${accent.label}）',
@@ -665,14 +669,7 @@ class _Header extends ConsumerWidget {
         ),
       const _AiMatchButton(),
       const _BatchToggleButton(),
-      if (!narrow ||
-          !mobile ||
-          MediaQuery.sizeOf(context).shortestSide >= 600)
-        _RescanControls(
-          scanning: scan.scanning,
-          lastMode: lastMode,
-          onOpenDialog: onOpenScanDialog,
-        ),
+      if (!(narrow && mobile)) rescan,
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -973,9 +970,7 @@ class _RescanControls extends ConsumerWidget {
           variant: ArchiveButtonVariant.primary,
           onPressed: scanning
               ? null
-              : () => unawaited(
-                  requestScanWithToast(ref, {'mode': lastMode}),
-                ),
+              : () => unawaited(requestScanWithToast(ref, {'mode': lastMode})),
         ),
         const SizedBox(width: 4),
         PopupMenuButton<String>(
