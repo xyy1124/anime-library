@@ -225,6 +225,9 @@ void _assignPool(
     final n = l.ep.num;
     if (n != null && (minNum == null || n < minNum)) minNum = n;
   }
+  // 只有本地条目不多于标题池时才按顺序兜底；否则（如语音剧混入正片）宁可
+  // 不显示标题，也不能把错位的标题强行套到条目上。
+  final canOrdinal = allowOrdinal && group.length <= pool.length;
   for (var i = 0; i < group.length; i++) {
     final ep = group[i].ep;
     final numVal = ep.num;
@@ -238,7 +241,7 @@ void _assignPool(
         if (idx >= 0 && idx < pool.length) hit = pool[idx];
       }
     }
-    if (hit == null && numVal == null && allowOrdinal && i < pool.length) {
+    if (hit == null && numVal == null && canOrdinal && i < pool.length) {
       hit = pool[i];
     }
     final title = hit?.title.trim() ?? '';

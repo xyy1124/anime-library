@@ -10,7 +10,7 @@ num? extractNum(String name) {
   final pats = <(RegExp, int)>[
     (RegExp('[Ss](\\d{1,2})[Ee]$numP'), 2),
     (RegExp('[Ss]eason\\s*(\\d{1,2}).{0,12}?$numP', caseSensitive: false), 2),
-    (RegExp('第\\s*$numP\\s*[话集回]'), 1),
+    (RegExp('第\\s*$numP\\s*[话話集回]'), 1),
     (RegExp('\\[$numP(?:[vV]\\d)?\\]'), 1),
     (
       RegExp('[Ee][Pp]?$numP(?:[vV]\\d)?(?![a-z0-9])', caseSensitive: false),
@@ -56,7 +56,7 @@ final RegExp _movieRe = RegExp(
   caseSensitive: false,
 );
 final RegExp _ovaRe = RegExp(
-  r'(^|[^a-z0-9])(ova|oad|sp)(\d{0,2}|[^a-z0-9]|$)|特典|番外|特别篇|special|sp[_\s-]?anime|short[_\s-]?drama|短剧|外传|mini[_\s-]?anime|recap|总集篇|picture[_\s-]?drama|spin[_\s-]?off|after[_\s-]?(broadcasting|show)',
+  r'(^|[^a-z0-9])(ova|oad|sp)(\d{0,2}|[^a-z0-9]|$)|特典|番外|特别篇|special|sp[_\s-]?anime|short[_\s-]?drama|短剧|广播剧|ボイスドラマ|voice[_\s-]?drama|外传|mini[_\s-]?anime|recap|总集篇|picture[_\s-]?drama|spin[_\s-]?off|after[_\s-]?(broadcasting|show)',
   caseSensitive: false,
 );
 

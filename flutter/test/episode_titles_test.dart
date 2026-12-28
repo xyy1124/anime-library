@@ -1,6 +1,9 @@
 import 'package:anime_library/data/bangumi/episode_titles.dart';
+import 'package:anime_library/data/library/pipeline.dart';
+import 'package:anime_library/data/matching/episode_rules.dart';
 import 'package:anime_library/data/models.dart';
 import 'package:anime_library/data/network/bangumi_network.dart';
+import 'package:anime_library/data/progress/progress.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'helpers/fake_transport.dart';
@@ -240,5 +243,103 @@ void main() {
     final badCache = <String, List<Map<String, dynamic>>>{};
     expect(await fetchBangumiEpisodes(net, 701, cache: badCache), isNull);
     expect(badCache.containsKey('701'), false);
+  });
+
+  test('extractNum 识别日文「第N話」，classifyEpisode 识别语音剧为 OVA/SP', () {
+    expect(
+      extractNum(
+        '[DAY][女神のカフェテラス][第1話 「ファミリア」][BDrip][1080P][X264 FLAC].mkv',
+      ),
+      1,
+    );
+    expect(extractNum('第12話.mp4'), 12);
+    expect(extractNum('第 5 集.mp4'), 5);
+    expect(
+      classifyEpisode(
+        '[DAY][女神のカフェテラス][ボイスドラマ #1 幕澤桜花 喫茶店編][BDrip][1080P][X264 FLAC].mkv',
+        r'Z:\正追\女神咖啡厅',
+      ),
+      'ova',
+    );
+    expect(
+      classifyEpisode(
+        '[DAY][女神のカフェテラス][第1話 「ファミリア」][BDrip][1080P][X264 FLAC].mkv',
+        r'Z:\正追\女神咖啡厅',
+      ),
+      'main',
+    );
+    expect(classifyEpisode('Voice Drama 01.mkv', r'Z:\x'), 'ova');
+  });
+
+  test('日文「第N話」+ 语音剧混排：旧文库回填集号后标题按集号对齐，语音剧不乱套标题', () {
+    const showDir = r'Z:\正追\女神咖啡厅';
+    const folder = r'[DAY][女神のカフェテラス][BDrip][1080P][X264 FLAC]';
+    Episode makeEp(String sub, String name) {
+      final rel = '$folder\\$sub\\$name';
+      return Episode(path: '$showDir\\$rel', file: rel, name: name, num: null);
+    }
+
+    final episodes = <Episode>[
+      for (var i = 1; i <= 12; i++)
+        makeEp(
+          'S1\\Vol.${((i - 1) ~/ 3) + 1}',
+          '[DAY][女神のカフェテラス][第$i話 「タイトル$i」][BDrip][1080P][X264 FLAC].mkv',
+        ),
+      for (var i = 1; i <= 10; i++)
+        makeEp(
+          'S1\\Vol.${((i - 1) ~/ 3) + 1}',
+          '[DAY][女神のカフェテラス][ボイスドラマ #$i 役名 喫茶店編][BDrip][1080P][X264 FLAC].mkv',
+        ),
+    ];
+    final ctx = ProgressContext(
+      tracker: const {},
+      durations: const {},
+      history: const {},
+      wlSet: const {},
+      watchLaterDir: r'Z:\wl',
+    );
+    final lib = buildLibraryResponse(
+      rawLib: LibraryData(
+        shows: [
+          Show(
+            id: 'nouveau',
+            title: '女神咖啡厅',
+            dir: showDir,
+            root: '正追',
+            episodes: episodes,
+          ),
+        ],
+      ),
+      ctx: ctx,
+      meta: {
+        'nouveau': {
+          'title': '女神咖啡厅',
+          'bgmId': 398943,
+          'episodes': [
+            for (var i = 1; i <= 12; i++)
+              {'type': 0, 'sort': i, 'ep': i, 'name': '标题$i'},
+            {'type': 1, 'sort': 0, 'ep': 0, 'name': '放送直前特番'},
+          ],
+        },
+      },
+      collectionsMap: const {},
+    );
+
+    expect(lib.shows, hasLength(1));
+    final show = lib.shows.single;
+    final main = show.episodes.where((e) => e.kind == 'main').toList()
+      ..sort((a, b) => (a.num ?? 0).compareTo(b.num ?? 0));
+    expect(main.map((e) => e.num).toList(), [for (var i = 1; i <= 12; i++) i]);
+    expect(
+      main.map((e) => e.bangumiTitle).toList(),
+      [for (var i = 1; i <= 12; i++) '标题$i'],
+    );
+
+    final ovas = show.episodes.where((e) => e.kind == 'ova').toList();
+    expect(ovas, hasLength(10));
+    // 10 个无集号语音剧不能按顺序套到仅有的 1 个 SP 标题上。
+    expect(ovas.every((e) => e.bangumiTitle == null), isTrue);
+    expect(show.primaryCount, 12);
+    expect(show.extraCount, 10);
   });
 }

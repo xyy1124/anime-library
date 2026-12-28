@@ -793,6 +793,11 @@ LibraryData enrichProgress(
       final fname = ep.name.isNotEmpty
           ? ep.name
           : p.windows.basename(ep.file);
+      // 兼容旧文库：文件名解析规则更新后，加载时为缺少集号的条目补齐集号。
+      if (ep.num == null) {
+        final parsed = extractNum(fname);
+        if (parsed != null) ep.num = parsed;
+      }
       final epPath = ep.path.isNotEmpty
           ? ep.path
           : (ep.file.isNotEmpty ? ep.file : s.dir);
